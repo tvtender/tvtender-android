@@ -61,11 +61,12 @@ private const val HALF_HOUR = 30 * 60_000L
 private const val WINDOW = 5 * HALF_HOUR // two and a half hours across the screen
 private val ROW = 42.dp
 private val CHANNEL_COL = 180.dp
+private const val GUIDE_PAGE = 8 // rows on screen
 
 /**
  * TV guide: one row per channel, programmes as blocks sized by length on a 2½-hour window.
  * Left/Right move between programmes (the window follows), Up/Down change channel at the same time,
- * OK plays a channel that's on now, Back closes. With [player] and [previewUrl], the selected channel plays muted top left (on the app's one player). [programmes] may be empty until loaded ([onWant]).
+ * OK plays the channel, Rewind/Fast forward (or channel keys) page up/down, Back goes to the channel groups. With [player] and [previewUrl], the selected channel plays muted top left (on the app's one player). [programmes] may be empty until loaded ([onWant]).
  */
 @Composable
 fun GuideScreen(
@@ -78,7 +79,7 @@ fun GuideScreen(
     player: ExoPlayer? = null,
     previewUrl: ((Channel) -> String)? = null,
     loading: Boolean = false,
-    onBack: () -> Unit = {},
+    onBack: (Channel?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
@@ -90,9 +91,8 @@ fun GuideScreen(
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (row - 2).coerceAtLeast(0))
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    BackHandler(onBack = onBack)
-
     val channel = channels.getOrNull(row)
+    BackHandler { onBack(channel) }
     val rowProgs = channel?.let(programmes).orEmpty()
     val selected = rowProgs.firstOrNull { it.startMs <= at && it.endMs > at }
 
@@ -118,6 +118,8 @@ fun GuideScreen(
                 when (it.key) {
                     Key.DirectionUp -> { row = (row - 1).coerceAtLeast(0); true }
                     Key.DirectionDown -> { row = (row + 1).coerceAtMost(channels.lastIndex); true }
+                    Key.ChannelUp, Key.PageUp, Key.MediaRewind -> { row = (row - GUIDE_PAGE).coerceAtLeast(0); true }
+                    Key.ChannelDown, Key.PageDown, Key.MediaFastForward -> { row = (row + GUIDE_PAGE).coerceAtMost(channels.lastIndex); true }
                     Key.DirectionRight -> { step(1); true }
                     Key.DirectionLeft -> { step(-1); true }
                     Key.DirectionCenter, Key.Enter -> { channel?.let(onPlay); true }
@@ -155,7 +157,7 @@ fun GuideScreen(
                 Image(painterResource(R.drawable.logo), contentDescription = "TV Tender", modifier = Modifier.height(28.dp))
                 Spacer(Modifier.weight(1f))
                 Text(
-                    if (selected != null && selected.startMs <= now && selected.endMs > now) "OK to watch  ·  Back to close" else "Back to close",
+                    if (selected != null && selected.startMs <= now && selected.endMs > now) "OK to watch  ·  Back for channel groups" else "Back for channel groups",
                     fontSize = 13.sp, color = Palette.muted,
                 )
             }
