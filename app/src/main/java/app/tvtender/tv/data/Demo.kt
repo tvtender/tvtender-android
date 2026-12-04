@@ -1,0 +1,28 @@
+package app.tvtender.tv.data
+
+// Made-up channels for screen previews until the app talks to a TV Tender server.
+object Demo {
+    val categories = listOf(
+        Category("fav", "Favourites", 6),
+        Category("local", "Local", 8),
+        Category("news", "News", 6),
+        Category("sports", "Sports", 9),
+        Category("movies", "Movies", 7),
+        Category("kids", "Kids", 5),
+    )
+
+    private fun p(title: String, start: String, end: String, progress: Float) = Programme(title, start, end, progress)
+
+    val channels = listOf(
+        Channel(1, 1, "ABC 7", "local", p("Good Morning America", "7:00", "9:00", 0.62f), p("Live with Kelly and Mark", "9:00", "10:00", 0f), true),
+        Channel(2, 2, "NBC 4", "local", p("Today", "7:00", "9:00", 0.62f), p("Today with Jenna", "9:00", "10:00", 0f), true),
+        Channel(3, 3, "CBS 2", "local", p("CBS Mornings", "7:00", "9:00", 0.62f), p("Let's Make a Deal", "9:00", "10:00", 0f)),
+        Channel(4, 4, "FOX 11", "local", p("Good Day", "7:00", "10:00", 0.41f), p("The Kelly Clarkson Show", "10:00", "11:00", 0f)),
+        Channel(5, 5, "PBS", "local", p("Sesame Street", "8:00", "8:30", 0.24f), p("Daniel Tiger", "8:30", "9:00", 0f)),
+        Channel(6, 6, "Weather Now", "news", p("Morning Forecast", "8:00", "9:00", 0.25f), p("Weather Update", "9:00", "10:00", 0f), true),
+        Channel(7, 7, "World News 24", "news", p("Headlines", "8:00", "8:30", 0.5f), p("Business Today", "8:30", "9:00", 0f)),
+        Channel(8, 8, "Sports Central", "sports", p("Morning Highlights", "7:30", "9:30", 0.4f), p("Golf: Final Round", "9:30", "13:00", 0f), true),
+        Channel(9, 9, "Classic Movies", "movies", p("The Long Voyage", "7:15", "9:20", 0.55f), p("Summer Matinee", "9:20", "11:10", 0f)),
+        Channel(10, 10, "Cartoon Time", "kids", p("Morning Cartoons", "6:00", "10:00", 0.55f), p("Adventure Hour", "10:00", "11:00", 0f)),
+    )
+}
