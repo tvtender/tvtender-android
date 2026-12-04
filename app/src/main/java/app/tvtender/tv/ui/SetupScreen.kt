@@ -44,6 +44,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -141,7 +146,7 @@ fun SetupScreen(
                 modifier = Modifier.weight(1f).focusRequester(addressFocus),
             )
             Field(
-                label = "Setup code", value = code, onChange = { code = formatCode(it) },
+                label = "Setup code", value = code, onChange = { code = it.filter(Char::isLetterOrDigit).take(8) }, display = CodeDisplay,
                 placeholder = "K7QF-2M9X", warn = error != null && !warnAddress,
                 keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 onDone = { if (!busy) onConnect(address, code) },
@@ -159,10 +164,19 @@ fun SetupScreen(
     }
 }
 
-/** Upper case, letters and digits only, dash after the fourth: "k7qf2m9x" becomes "K7QF-2M9X". */
-private fun formatCode(raw: String): String {
-    val chars = raw.uppercase().filter { it.isLetterOrDigit() }.take(8)
-    return if (chars.length > 4) chars.substring(0, 4) + "-" + chars.substring(4) else chars
+/**
+ * Shows a code as typed in capitals with a dash after the fourth character ("k7qf2m9x" shows "K7QF-2M9X").
+ * Only the display changes: rewriting the text itself while the TV keyboard is typing mixes up the letters.
+ */
+private object CodeDisplay : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val s = text.text.uppercase()
+        val shown = if (s.length > 4) s.substring(0, 4) + "-" + s.substring(4) else s
+        return TransformedText(AnnotatedString(shown), object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = if (offset > 4) offset + 1 else offset
+            override fun transformedToOriginal(offset: Int) = (if (offset > 4) offset - 1 else offset).coerceAtMost(text.length)
+        })
+    }
 }
 
 @Composable
@@ -174,10 +188,12 @@ private fun Field(
     warn: Boolean,
     modifier: Modifier,
     keyboard: KeyboardOptions,
+    display: VisualTransformation = VisualTransformation.None,
     onDone: () -> Unit = {},
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     // Keeps the cursor where it was, except when the text changes from outside (picked server, dash added): then at the end.
     var edit by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val shown = if (edit.text == value) edit else TextFieldValue(value, TextRange(value.length))
@@ -191,7 +207,8 @@ private fun Field(
             textStyle = TextStyle(fontSize = 22.sp, fontFamily = FontFamily.Monospace, color = Palette.text),
             cursorBrush = SolidColor(Palette.accent),
             keyboardOptions = keyboard,
-            keyboardActions = KeyboardActions(onDone = { onDone() }, onNext = { focusManager.moveFocus(FocusDirection.Right) }),
+            visualTransformation = display,
+            keyboardActions = KeyboardActions(onDone = { keyboardController?.hide(); onDone() }, onNext = { focusManager.moveFocus(FocusDirection.Right) }),
             // On a remote, the arrows move between fields and buttons rather than the text cursor.
             modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent {
                 if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

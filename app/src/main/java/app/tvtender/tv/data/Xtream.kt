@@ -19,11 +19,12 @@ class LoginRefused : IOException("login refused")
  * player_api.php, and /live/... for video, which TV Tender answers with a redirect to the provider.
  */
 class Xtream(private val login: SavedLogin) {
-    private fun api(action: String?): JsonElement {
+    private fun api(action: String?, extra: Map<String, String> = emptyMap()): JsonElement {
         val url = "${login.server}/player_api.php".toHttpUrl().newBuilder()
             .addQueryParameter("username", login.username)
             .addQueryParameter("password", login.password)
             .apply { if (action != null) addQueryParameter("action", action) }
+            .apply { extra.forEach { (k, v) -> addQueryParameter(k, v) } }
             .build()
         http.newCall(Request.Builder().url(url).build()).execute().use { res ->
             if (res.code == 401 || res.code == 403) throw LoginRefused()
@@ -55,6 +56,17 @@ class Xtream(private val login: SavedLogin) {
             counts[id]?.let { n -> Category(id, c["category_name"]?.str().orEmpty(), n) }
         }
         categories to channels
+    }
+
+    /** The next few programmes on a channel (get_short_epg). */
+    suspend fun shortEpg(streamId: Int, limit: Int = 3): List<Listing> = withContext(Dispatchers.IO) {
+        val obj = api("get_short_epg", mapOf("stream_id" to streamId.toString(), "limit" to limit.toString())) as? JsonObject
+        (obj?.get("epg_listings") as? JsonArray).orEmpty().mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            val start = o["start_timestamp"]?.str()?.toLongOrNull() ?: return@mapNotNull null
+            val stop = o["stop_timestamp"]?.str()?.toLongOrNull() ?: return@mapNotNull null
+            Listing(b64(o["title"]?.str()), b64(o["description"]?.str()), start * 1000, stop * 1000)
+        }
     }
 
     /** Where the player opens a channel; TV Tender redirects it to the provider. */

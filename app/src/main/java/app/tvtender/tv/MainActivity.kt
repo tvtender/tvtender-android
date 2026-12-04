@@ -26,6 +26,9 @@ import app.tvtender.tv.data.Category
 import app.tvtender.tv.data.Channel
 import app.tvtender.tv.data.Demo
 import app.tvtender.tv.data.Discovery
+import app.tvtender.tv.data.FAVOURITES
+import app.tvtender.tv.data.GuideCache
+import app.tvtender.tv.data.TvPrefs
 import app.tvtender.tv.data.FoundServer
 import app.tvtender.tv.data.LoginRefused
 import app.tvtender.tv.data.LoginStore
@@ -50,9 +53,9 @@ class MainActivity : ComponentActivity() {
                 when (screen) {
                     "channels" -> ChannelsScreen(Demo.categories, Demo.channels)
                     "setup-found" -> SetupScreen(scanning = false, found = listOf(FoundServer("192.168.1.10:3100", "0.8.2")))
-                    "setup-typed" -> SetupScreen(scanning = false, found = emptyList(), initialAddress = "tv.example.com", initialCode = "K7QF-2M9", focusCode = true)
+                    "setup-typed" -> SetupScreen(scanning = false, found = emptyList(), initialAddress = "tv.example.com", initialCode = "K7QF2M9", focusCode = true)
                     "setup-error" -> SetupScreen(
-                        scanning = false, found = emptyList(), initialAddress = "tv.example.com", initialCode = "K7QF-2M9Y", focusCode = true,
+                        scanning = false, found = emptyList(), initialAddress = "tv.example.com", initialCode = "K7QF2M9Y", focusCode = true,
                         error = BAD_CODE,
                     )
                     else -> App(LoginStore(applicationContext))
@@ -64,11 +67,15 @@ class MainActivity : ComponentActivity() {
 
 private const val BAD_CODE = "That code didn't work. Check it, or ask for a new one: codes work once and for 7 days."
 
+/** Everything this TV may watch, as the server sent it. */
+private data class Lineup(val categories: List<Category>, val channels: List<Channel>)
+
 private sealed interface Screen {
     data object Setup : Screen
     data object Loading : Screen
-    data class Channels(val categories: List<Category>, val channels: List<Channel>) : Screen
-    data class Playing(val categories: List<Category>, val channels: List<Channel>, val list: List<Channel>, val channel: Channel) : Screen
+    data class Channels(val lineup: Lineup, val category: String? = null, val channel: Int? = null) : Screen
+    /** [list] is what Up/Down moves through: the category (or favourites) the channel was picked from. */
+    data class Playing(val lineup: Lineup, val list: List<Channel>, val channel: Channel, val category: String) : Screen
     data class Failed(val message: String) : Screen
 }
 
@@ -76,6 +83,8 @@ private sealed interface Screen {
 private fun App(store: LoginStore) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     var login by remember { mutableStateOf(store.load()) }
     var screen by remember { mutableStateOf<Screen>(if (login == null) Screen.Setup else Screen.Loading) }
     var setupError by remember { mutableStateOf<String?>(null) }
@@ -84,6 +93,17 @@ private fun App(store: LoginStore) {
     var scanning by remember { mutableStateOf(true) }
     var found by remember { mutableStateOf(emptyList<FoundServer>()) }
     var reload by remember { mutableStateOf(0) }
+    val prefs = remember(login) { login?.let { TvPrefs(context, it.username) } }
+    var favourites by remember(login) { mutableStateOf(prefs?.favourites ?: emptySet()) }
+    val guide = remember(login) { login?.let { GuideCache(context, Xtream(it), scope) } }
+    val withFavourites = { lineup: Lineup ->
+        val n = lineup.channels.count { it.id in favourites }
+        if (n == 0) lineup.categories else listOf(Category(FAVOURITES, "Favourites", n)) + lineup.categories
+    }
+    val toggleFavourite = { ch: Channel ->
+        favourites = if (ch.id in favourites) favourites - ch.id else favourites + ch.id
+        prefs?.favourites = favourites
+    }
 
     // Home-network search while setting up.
     LaunchedEffect(screen is Screen.Setup) {
@@ -100,7 +120,11 @@ private fun App(store: LoginStore) {
         screen = Screen.Loading
         screen = try {
             val (cats, chans) = Xtream(l).load()
-            Screen.Channels(cats, chans)
+            val lineup = Lineup(cats, chans)
+            // Turning the TV on goes straight back to the channel last watched.
+            val last = chans.firstOrNull { it.id == prefs?.lastChannel }
+            if (last != null && reload == 0) Screen.Playing(lineup, chans.filter { it.categoryId == last.categoryId }, last, last.categoryId)
+            else Screen.Channels(lineup)
         } catch (e: LoginRefused) {
             store.clear()
             login = null
@@ -130,7 +154,12 @@ private fun App(store: LoginStore) {
                     busy = false
                     addressError = r is SetupResult.NotFound
                     setupError = when (r) {
-                        is SetupResult.Ok -> { store.save(r.login); login = r.login; null }
+                        is SetupResult.Ok -> {
+                            // Start the screen afresh with the saved login: the TV keyboard otherwise keeps coming back.
+                            keyboard?.hide(); focusManager.clearFocus(); store.save(r.login)
+                            (context as? android.app.Activity)?.recreate() ?: run { login = r.login }
+                            null
+                        }
                         SetupResult.BadCode -> BAD_CODE
                         SetupResult.AppsOff -> "TV Tender apps are turned off on that server. Ask the person who runs it to turn them on in Settings."
                         SetupResult.TooManyTries -> "Too many tries. Wait 15 minutes, then try again."
@@ -141,14 +170,28 @@ private fun App(store: LoginStore) {
         )
         Screen.Loading -> Message("Loading channels…")
         is Screen.Failed -> Message(s.message, action = "Try again") { reload++ }
-        is Screen.Channels -> ChannelsScreen(s.categories, s.channels, onPlay = { ch ->
-            val list = s.channels.filter { it.categoryId == ch.categoryId }
-            screen = Screen.Playing(s.categories, s.channels, list, ch)
-        })
+        is Screen.Channels -> ChannelsScreen(
+            categories = withFavourites(s.lineup),
+            channels = s.lineup.channels,
+            favourites = favourites,
+            guide = { guide?.get(it) },
+            onWantGuide = { guide?.want(it) },
+            startCategory = s.category,
+            startChannel = s.channel,
+            onToggleFavourite = toggleFavourite,
+            onPlay = { ch, list, category -> screen = Screen.Playing(s.lineup, list, ch, category) },
+        )
         is Screen.Playing -> {
             val l = login ?: return
             val x = remember(l) { Xtream(l) }
-            PlayerScreen(s.list, s.channel, streamUrl = x::streamUrl, onBack = { screen = Screen.Channels(s.categories, s.channels) })
+            PlayerScreen(
+                s.list, s.channel,
+                streamUrl = x::streamUrl,
+                guide = { guide?.get(it) },
+                onWantGuide = { guide?.want(it) },
+                onWatching = { prefs?.lastChannel = it.id },
+                onBack = { ch -> screen = Screen.Channels(s.lineup, s.category, ch.id) },
+            )
         }
     }
 }

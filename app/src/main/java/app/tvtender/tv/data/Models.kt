@@ -2,7 +2,22 @@ package app.tvtender.tv.data
 
 data class Category(val id: String, val name: String, val count: Int)
 
-data class Programme(val title: String, val start: String, val end: String, val progress: Float)
+/**
+ * A programme. [start]/[end] are shown as they are ("7:00"); with [startMs]/[endMs] set, the progress
+ * bar follows the clock instead of the fixed [progress].
+ */
+data class Programme(
+    val title: String,
+    val start: String,
+    val end: String,
+    val progress: Float,
+    val startMs: Long = 0,
+    val endMs: Long = 0,
+    val description: String = "",
+) {
+    fun progressAt(nowMs: Long): Float =
+        if (endMs > startMs) ((nowMs - startMs).toFloat() / (endMs - startMs)).coerceIn(0f, 1f) else progress
+}
 
 data class Channel(
     val id: Int,
@@ -14,3 +29,6 @@ data class Channel(
     val favourite: Boolean = false,
     val logo: String? = null,
 )
+
+/** The list a channel was picked from: Up/Down in the player stays in it. */
+const val FAVOURITES = "fav"

@@ -42,6 +42,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import app.tvtender.tv.data.Channel
+import app.tvtender.tv.data.NowNext
 import kotlinx.coroutines.delay
 
 /**
@@ -54,7 +55,10 @@ fun PlayerScreen(
     channels: List<Channel>,
     start: Channel,
     streamUrl: (Channel) -> String,
-    onBack: () -> Unit,
+    onBack: (Channel) -> Unit,
+    guide: (Channel) -> NowNext? = { null },
+    onWantGuide: (Channel) -> Unit = {},
+    onWatching: (Channel) -> Unit = {},
 ) {
     val context = LocalContext.current
     var index by remember { mutableIntStateOf(channels.indexOf(start).coerceAtLeast(0)) }
@@ -83,6 +87,8 @@ fun PlayerScreen(
         onDispose { player.removeListener(listener); player.release() }
     }
     LaunchedEffect(channel.id) {
+        onWatching(channel)
+        onWantGuide(channel)
         error = null
         retries = 0
         player.setMediaItem(MediaItem.fromUri(streamUrl(channel)))
@@ -98,9 +104,17 @@ fun PlayerScreen(
     }
     LaunchedEffect(banner, channel.id) { delay(4000); banner = -1 }
 
+    val view = androidx.compose.ui.platform.LocalView.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    BackHandler(onBack = onBack)
+    // The TV keyboard can come back from the setup screen when the video starts: close it.
+    LaunchedEffect(Unit) {
+        repeat(3) {
+            view.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(view.windowToken, 0)
+            delay(400)
+        }
+    }
+    BackHandler { onBack(channel) }
 
     fun zap(step: Int) {
         if (channels.isEmpty()) return
@@ -125,7 +139,8 @@ fun PlayerScreen(
             .focusable(),
     ) {
         AndroidView(
-            factory = { PlayerView(it).apply { useController = false; this.player = player; keepScreenOn = true } },
+            // Not focusable: the remote's keys go to the Compose box above, and no keyboard is ever asked for.
+            factory = { PlayerView(it).apply { useController = false; this.player = player; keepScreenOn = true; isFocusable = false; descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } },
             modifier = Modifier.fillMaxSize(),
         )
         if (banner >= 0 || error != null) {
@@ -137,6 +152,10 @@ fun PlayerScreen(
                     .padding(horizontal = 24.dp, vertical = 16.dp),
             ) {
                 Text("${channel.number}  ${channel.name}", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Palette.text)
+                guide(channel)?.let { g ->
+                    g.now?.let { Text("Now  ${it.start}–${it.end}  ${it.title}", fontSize = 17.sp, color = Palette.text) }
+                    g.next?.let { Text("Next  ${it.start}  ${it.title}", fontSize = 15.sp, color = Palette.muted) }
+                }
                 error?.let {
                     Text(if (retries < 3) "$it Trying again…" else "$it Try another channel, or try again later.", fontSize = 16.sp, color = Palette.amber)
                 }
