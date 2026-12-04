@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -48,23 +49,26 @@ import app.tvtender.tv.R
 data class FoundServer(val address: String, val version: String)
 
 /**
- * First start. Left: what to do. Right: TV Tender servers found on this network (if any) and one field for
- * "address code" exactly as the admin's text message has it, e.g. "tv.example.com K7QF-2M9X".
+ * First start. What to do at the top, TV Tender servers found on this network (if any), then two fields:
+ * server address and setup code, as the admin's message gives them. Everything stays in the top half
+ * because the TV keyboard covers the bottom half while typing.
  */
 @Composable
 fun SetupScreen(
     scanning: Boolean,
     found: List<FoundServer>,
-    initialInput: String = "",
+    initialAddress: String = "",
+    initialCode: String = "",
     error: String? = null,
-    focusInput: Boolean = false,
-    onConnect: (String) -> Unit = {},
+    focusCode: Boolean = false,
+    onConnect: (address: String, code: String) -> Unit = { _, _ -> },
 ) {
-    var input by remember { mutableStateOf(initialInput) }
-    val inputFocus = remember { FocusRequester() }
-    LaunchedEffect(focusInput) { if (focusInput) inputFocus.requestFocus() }
+    var address by remember { mutableStateOf(initialAddress) }
+    var code by remember { mutableStateOf(initialCode) }
+    val addressFocus = remember { FocusRequester() }
+    val codeFocus = remember { FocusRequester() }
+    LaunchedEffect(focusCode) { if (focusCode) codeFocus.requestFocus() }
 
-    // Everything sits in the top half: the TV keyboard covers the bottom half while typing.
     Column(Modifier.fillMaxSize().background(Palette.bg).padding(horizontal = 96.dp, vertical = 40.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.ic_launcher_fg), contentDescription = null, modifier = Modifier.size(64.dp))
@@ -72,78 +76,106 @@ fun SetupScreen(
             Column {
                 Text("Set up this TV", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Palette.text)
                 Text(
-                    "Type the server address and setup code from the person who runs TV Tender for you, e.g. tv.example.com K7QF-2M9X",
+                    "Type the server address and setup code from the person who runs TV Tender for you.",
                     fontSize = 16.sp, color = Palette.muted,
                 )
             }
         }
         Spacer(Modifier.height(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-            Column(Modifier.weight(1f)) {
-                // Servers on this network
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Search, contentDescription = null, tint = Palette.muted, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        when {
-                            scanning -> "Looking for TV Tender on your network…"
-                            found.isEmpty() -> "No TV Tender server found on this network"
-                            else -> "Found on your network"
-                        },
-                        fontSize = 15.sp, color = Palette.muted,
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                found.forEach { s ->
-                    ListItem(
-                        selected = input.startsWith(s.address),
-                        onClick = { input = "${s.address} " ; inputFocus.requestFocus() },
-                        leadingContent = { Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                        headlineContent = { Text("TV Tender at ${s.address}", fontSize = 17.sp) },
-                        supportingContent = { Text("version ${s.version} · use this server", fontSize = 13.sp) },
-                        colors = ListItemDefaults.colors(
-                            containerColor = Palette.panel,
-                            focusedContainerColor = Palette.accent,
-                            focusedContentColor = Palette.text,
-                            selectedContainerColor = Palette.panel2,
-                        ),
-                        modifier = Modifier.padding(bottom = 6.dp),
-                    )
-                }
 
-                Spacer(Modifier.height(20.dp))
-                Text("Server address and setup code", fontSize = 15.sp, color = Palette.muted)
-                Spacer(Modifier.height(8.dp))
-                BasicTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 22.sp, fontFamily = FontFamily.Monospace, color = Palette.text),
-                    cursorBrush = SolidColor(Palette.accent),
-                    modifier = Modifier.fillMaxWidth().focusRequester(inputFocus),
-                    decorationBox = { inner ->
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(Palette.panel, RoundedCornerShape(10.dp))
-                                .border(2.dp, if (error != null) Palette.amber else Palette.accent, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                        ) {
-                            if (input.isEmpty()) Text("tv.example.com K7QF-2M9X", fontSize = 22.sp, fontFamily = FontFamily.Monospace, color = Palette.border)
-                            inner()
-                        }
-                    },
-                )
-                if (error != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(error, fontSize = 15.sp, color = Palette.amber)
-                }
-                Spacer(Modifier.height(16.dp))
-                Button(
-                    onClick = { onConnect(input) },
-                    colors = ButtonDefaults.colors(containerColor = Palette.brand, contentColor = Palette.text, focusedContainerColor = Palette.accent),
-                ) { Text("Connect", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
-            }
+        // Servers on this network
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Search, contentDescription = null, tint = Palette.muted, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                when {
+                    scanning -> "Looking for TV Tender on your network…"
+                    found.isEmpty() -> "No TV Tender server found on this network"
+                    else -> "Found on your network"
+                },
+                fontSize = 15.sp, color = Palette.muted,
+            )
         }
+        Spacer(Modifier.height(10.dp))
+        found.forEach { s ->
+            ListItem(
+                selected = address == s.address,
+                onClick = { address = s.address; codeFocus.requestFocus() },
+                leadingContent = { Icon(Icons.Filled.Dns, contentDescription = null, modifier = Modifier.size(22.dp)) },
+                headlineContent = { Text("TV Tender at ${s.address}", fontSize = 17.sp) },
+                supportingContent = { Text("version ${s.version} · use this server", fontSize = 13.sp) },
+                colors = ListItemDefaults.colors(
+                    containerColor = Palette.panel,
+                    focusedContainerColor = Palette.accent,
+                    focusedContentColor = Palette.text,
+                    selectedContainerColor = Palette.panel2,
+                ),
+                modifier = Modifier.padding(bottom = 6.dp).width(560.dp),
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Field(
+                label = "Server address", value = address, onChange = { address = it.trim() },
+                placeholder = "tv.example.com", warn = false,
+                modifier = Modifier.weight(1f).focusRequester(addressFocus),
+            )
+            Field(
+                label = "Setup code", value = code, onChange = { code = formatCode(it) },
+                placeholder = "K7QF-2M9X", warn = error != null,
+                modifier = Modifier.width(240.dp).focusRequester(codeFocus),
+            )
+            Button(
+                onClick = { onConnect(address, code) },
+                colors = ButtonDefaults.colors(containerColor = Palette.brand, contentColor = Palette.text, focusedContainerColor = Palette.accent),
+            ) { Text("Connect", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
+        }
+        if (error != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(error, fontSize = 15.sp, color = Palette.amber)
+        }
+    }
+}
+
+/** Upper case, letters and digits only, dash after the fourth: "k7qf2m9x" becomes "K7QF-2M9X". */
+private fun formatCode(raw: String): String {
+    val chars = raw.uppercase().filter { it.isLetterOrDigit() }.take(8)
+    return if (chars.length > 4) chars.substring(0, 4) + "-" + chars.substring(4) else chars
+}
+
+@Composable
+private fun Field(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String,
+    warn: Boolean,
+    modifier: Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier) {
+        Text(label, fontSize = 15.sp, color = Palette.muted)
+        Spacer(Modifier.height(8.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = TextStyle(fontSize = 22.sp, fontFamily = FontFamily.Monospace, color = Palette.text),
+            cursorBrush = SolidColor(Palette.accent),
+            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+            decorationBox = { inner ->
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Palette.panel, RoundedCornerShape(10.dp))
+                        .border(2.dp, when { warn -> Palette.amber; focused -> Palette.accent; else -> Palette.border }, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    if (value.isEmpty()) Text(placeholder, fontSize = 22.sp, fontFamily = FontFamily.Monospace, color = Palette.border)
+                    inner()
+                }
+            },
+        )
     }
 }
