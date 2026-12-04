@@ -26,7 +26,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +53,8 @@ fun ChannelsScreen(
     var category by remember { mutableStateOf(categories.firstOrNull()?.id) }
     var focused by remember { mutableStateOf(channels.firstOrNull()) }
     val shown = channels.filter { if (category == "fav") it.favourite else it.categoryId == category }
+    val firstChannel = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { firstChannel.requestFocus() } }
 
     Row(Modifier.fillMaxSize().background(Palette.bg).padding(24.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         // Categories
@@ -77,14 +84,22 @@ fun ChannelsScreen(
                 ListItem(
                     selected = false,
                     onClick = { onPlay(ch) },
-                    modifier = Modifier.onFocusChanged { if (it.isFocused) focused = ch },
+                    modifier = Modifier
+                        .then(if (ch == shown.first()) Modifier.focusRequester(firstChannel) else Modifier)
+                        .onFocusChanged { if (it.isFocused) focused = ch },
                     leadingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("${ch.number}", fontSize = 16.sp, color = Palette.muted, modifier = Modifier.width(32.dp))
                             Box(
                                 Modifier.size(width = 56.dp, height = 36.dp).clip(RoundedCornerShape(6.dp)).background(Palette.panel2),
                                 contentAlignment = Alignment.Center,
-                            ) { Text(ch.name.take(3).uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Palette.muted) }
+                            ) {
+                                if (ch.logo != null) {
+                                    AsyncImage(ch.logo, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(3.dp))
+                                } else {
+                                    Text(ch.name.take(3).uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Palette.muted)
+                                }
+                            }
                         }
                     },
                     headlineContent = {
@@ -140,7 +155,7 @@ fun ChannelsScreen(
                     Text(next.title, fontSize = 17.sp, color = Palette.muted)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("OK to watch  ·  Long press OK for favourite", fontSize = 13.sp, color = Palette.muted)
+                Text("OK to watch  ·  Up and Down change channel while watching", fontSize = 13.sp, color = Palette.muted)
             }
         }
     }

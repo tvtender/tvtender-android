@@ -1,0 +1,107 @@
+package app.tvtender.tv.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
+
+/** The player login a setup code was swapped for. Kept on the TV; it is an ordinary TV Tender player login. */
+@Serializable
+data class SavedLogin(
+    val name: String,
+    val server: String,
+    val username: String,
+    val password: String,
+)
+
+/** Where the login lives: app-private storage, gone if the app is uninstalled or its data cleared. */
+class LoginStore(context: Context) {
+    private val prefs = context.getSharedPreferences("login", Context.MODE_PRIVATE)
+
+    fun load(): SavedLogin? = prefs.getString("login", null)?.let { runCatching { json.decodeFromString<SavedLogin>(it) }.getOrNull() }
+
+    fun save(login: SavedLogin) = prefs.edit().putString("login", json.encodeToString(SavedLogin.serializer(), login)).apply()
+
+    fun clear() = prefs.edit().remove("login").apply()
+}
+
+internal val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+
+/** Sent with every request, so TV Tender's People page shows the app on this TV. */
+const val USER_AGENT = "TVTender-TV/0.1"
+
+internal val http: OkHttpClient = OkHttpClient.Builder()
+    .addInterceptor { it.proceed(it.request().newBuilder().header("User-Agent", USER_AGENT).build()) }
+    .connectTimeout(8, TimeUnit.SECONDS)
+    .readTimeout(20, TimeUnit.SECONDS)
+    .build()
+
+sealed interface SetupResult {
+    data class Ok(val login: SavedLogin) : SetupResult
+    /** Wrong, used, cancelled or expired code. */
+    data object BadCode : SetupResult
+    /** The server has Settings → TV Tender apps turned off. */
+    data object AppsOff : SetupResult
+    data object TooManyTries : SetupResult
+    /** No TV Tender answered at that address. */
+    data object NotFound : SetupResult
+}
+
+object TvTenderServer {
+    /**
+     * What the person typed, as addresses to try. "tv.example.com" tries https first, then http;
+     * a home-network address like "192.168.1.10:3100" tries http first. A typed http:// or https:// is kept.
+     */
+    fun candidates(typed: String): List<String> {
+        val a = typed.trim().trimEnd('/')
+        if (a.isEmpty()) return emptyList()
+        if (a.startsWith("http://", true) || a.startsWith("https://", true)) return listOf(a)
+        val local = Regex("""^(\d{1,3}\.){3}\d{1,3}(:\d+)?$""").matches(a) || a.startsWith("localhost")
+        return if (local) listOf("http://$a", "https://$a") else listOf("https://$a", "http://$a")
+    }
+
+    /** Swaps a setup code for this TV's player login. */
+    suspend fun setup(typedAddress: String, code: String): SetupResult = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("code", code) }.toString().toRequestBody("application/json".toMediaType())
+        for (base in candidates(typedAddress)) {
+            val res = runCatching { http.newCall(Request.Builder().url("$base/api/tv/setup").post(body).build()).execute() }.getOrNull() ?: continue
+            res.use {
+                val text = it.body?.string().orEmpty()
+                val obj = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return@use
+                when {
+                    it.code == 200 -> {
+                        val s = { k: String -> obj[k]?.jsonPrimitive?.content.orEmpty() }
+                        if (s("username").isNotEmpty()) {
+                            return@withContext SetupResult.Ok(SavedLogin(s("name"), s("server").ifEmpty { base }.trimEnd('/'), s("username"), s("password")))
+                        }
+                    }
+                    obj["error"]?.jsonPrimitive?.content == "code" -> return@withContext SetupResult.BadCode
+                    obj["error"]?.jsonPrimitive?.content == "off" -> return@withContext SetupResult.AppsOff
+                    obj["error"]?.jsonPrimitive?.content == "rate" -> return@withContext SetupResult.TooManyTries
+                }
+            }
+        }
+        SetupResult.NotFound
+    }
+
+    /** "TV Tender, version x" if a TV Tender server with TV Tender apps on answers at [base], else null. */
+    fun health(base: String, client: OkHttpClient = http): String? = runCatching {
+        client.newCall(Request.Builder().url("$base/api/health").build()).execute().use { res ->
+            if (!res.isSuccessful) return null
+            val obj = json.parseToJsonElement(res.body?.string().orEmpty()) as? JsonObject ?: return null
+            if (obj["app"]?.jsonPrimitive?.content != "tvtender") return null
+            obj["version"]?.jsonPrimitive?.content ?: "?"
+        }
+    }.getOrNull()
+}
+

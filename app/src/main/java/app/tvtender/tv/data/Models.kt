@@ -12,4 +12,5 @@ data class Channel(
     val now: Programme? = null,
     val next: Programme? = null,
     val favourite: Boolean = false,
+    val logo: String? = null,
 )

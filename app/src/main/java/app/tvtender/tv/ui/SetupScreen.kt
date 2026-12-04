@@ -30,6 +30,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -44,9 +58,8 @@ import androidx.tv.material3.ListItem
 import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.Text
 import app.tvtender.tv.R
+import app.tvtender.tv.data.FoundServer
 
-/** A TV Tender server found on the home network. */
-data class FoundServer(val address: String, val version: String)
 
 /**
  * First start. What to do at the top, TV Tender servers found on this network (if any), then two fields:
@@ -60,6 +73,8 @@ fun SetupScreen(
     initialAddress: String = "",
     initialCode: String = "",
     error: String? = null,
+    warnAddress: Boolean = false,
+    busy: Boolean = false,
     focusCode: Boolean = false,
     onConnect: (address: String, code: String) -> Unit = { _, _ -> },
 ) {
@@ -67,9 +82,12 @@ fun SetupScreen(
     var code by remember { mutableStateOf(initialCode) }
     val addressFocus = remember { FocusRequester() }
     val codeFocus = remember { FocusRequester() }
+    val foundFocus = remember { FocusRequester() }
+    // A server found on the network gets focus first: OK on it, then only the code is typed.
+    LaunchedEffect(found.isNotEmpty()) { if (found.isNotEmpty() && !focusCode) runCatching { foundFocus.requestFocus() } }
     LaunchedEffect(focusCode) { if (focusCode) codeFocus.requestFocus() }
 
-    Column(Modifier.fillMaxSize().background(Palette.bg).padding(horizontal = 96.dp, vertical = 40.dp)) {
+    Column(Modifier.fillMaxSize().background(Palette.bg).padding(horizontal = 96.dp, vertical = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.ic_launcher_fg), contentDescription = null, modifier = Modifier.size(64.dp))
             Spacer(Modifier.width(8.dp))
@@ -81,7 +99,7 @@ fun SetupScreen(
                 )
             }
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(12.dp))
 
         // Servers on this network
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -110,26 +128,29 @@ fun SetupScreen(
                     focusedContentColor = Palette.text,
                     selectedContainerColor = Palette.panel2,
                 ),
-                modifier = Modifier.padding(bottom = 6.dp).width(560.dp),
+                modifier = Modifier.padding(bottom = 6.dp).width(560.dp).then(if (s == found.first()) Modifier.focusRequester(foundFocus) else Modifier),
             )
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Field(
                 label = "Server address", value = address, onChange = { address = it.trim() },
-                placeholder = "tv.example.com", warn = false,
+                placeholder = "tv.example.com", warn = error != null && warnAddress,
+                keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                 modifier = Modifier.weight(1f).focusRequester(addressFocus),
             )
             Field(
                 label = "Setup code", value = code, onChange = { code = formatCode(it) },
-                placeholder = "K7QF-2M9X", warn = error != null,
+                placeholder = "K7QF-2M9X", warn = error != null && !warnAddress,
+                keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                onDone = { if (!busy) onConnect(address, code) },
                 modifier = Modifier.width(240.dp).focusRequester(codeFocus),
             )
             Button(
-                onClick = { onConnect(address, code) },
+                onClick = { if (!busy) onConnect(address, code) },
                 colors = ButtonDefaults.colors(containerColor = Palette.brand, contentColor = Palette.text, focusedContainerColor = Palette.accent),
-            ) { Text("Connect", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
+            ) { Text(if (busy) "Connecting…" else "Connect", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
         }
         if (error != null) {
             Spacer(Modifier.height(8.dp))
@@ -152,18 +173,37 @@ private fun Field(
     placeholder: String,
     warn: Boolean,
     modifier: Modifier,
+    keyboard: KeyboardOptions,
+    onDone: () -> Unit = {},
 ) {
     var focused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    // Keeps the cursor where it was, except when the text changes from outside (picked server, dash added): then at the end.
+    var edit by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val shown = if (edit.text == value) edit else TextFieldValue(value, TextRange(value.length))
     Column(modifier) {
         Text(label, fontSize = 15.sp, color = Palette.muted)
         Spacer(Modifier.height(8.dp))
         BasicTextField(
-            value = value,
-            onValueChange = onChange,
+            value = shown,
+            onValueChange = { edit = it; onChange(it.text) },
             singleLine = true,
             textStyle = TextStyle(fontSize = 22.sp, fontFamily = FontFamily.Monospace, color = Palette.text),
             cursorBrush = SolidColor(Palette.accent),
-            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+            keyboardOptions = keyboard,
+            keyboardActions = KeyboardActions(onDone = { onDone() }, onNext = { focusManager.moveFocus(FocusDirection.Right) }),
+            // On a remote, the arrows move between fields and buttons rather than the text cursor.
+            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent {
+                if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val dir = when (it.key) {
+                    Key.DirectionRight -> FocusDirection.Right
+                    Key.DirectionLeft -> FocusDirection.Left
+                    Key.DirectionUp -> FocusDirection.Up
+                    Key.DirectionDown -> FocusDirection.Down
+                    else -> null
+                } ?: return@onPreviewKeyEvent false
+                focusManager.moveFocus(dir)
+            },
             decorationBox = { inner ->
                 Box(
                     Modifier

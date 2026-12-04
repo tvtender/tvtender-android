@@ -1,0 +1,64 @@
+package app.tvtender.tv.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
+import java.io.IOException
+
+/** The login can't be used any more (revoked, person disabled, player deleted). */
+class LoginRefused : IOException("login refused")
+
+/**
+ * TV Tender's player endpoints, the same ones TiviMate and Smarters use: the channel list from
+ * player_api.php, and /live/... for video, which TV Tender answers with a redirect to the provider.
+ */
+class Xtream(private val login: SavedLogin) {
+    private fun api(action: String?): JsonElement {
+        val url = "${login.server}/player_api.php".toHttpUrl().newBuilder()
+            .addQueryParameter("username", login.username)
+            .addQueryParameter("password", login.password)
+            .apply { if (action != null) addQueryParameter("action", action) }
+            .build()
+        http.newCall(Request.Builder().url(url).build()).execute().use { res ->
+            if (res.code == 401 || res.code == 403) throw LoginRefused()
+            if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
+            return json.parseToJsonElement(res.body?.string().orEmpty())
+        }
+    }
+
+    /** Categories with their channels, in the order the server gives them. */
+    suspend fun load(): Pair<List<Category>, List<Channel>> = withContext(Dispatchers.IO) {
+        val auth = api(null) as? JsonObject
+        val ok = (auth?.get("user_info") as? JsonObject)?.get("auth")?.str() == "1"
+        if (!ok) throw LoginRefused()
+        val cats = (api("get_live_categories") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val streams = (api("get_live_streams") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val channels = streams.mapIndexedNotNull { i, s ->
+            val id = s["stream_id"]?.str()?.toIntOrNull() ?: return@mapIndexedNotNull null
+            Channel(
+                id = id,
+                number = s["num"]?.str()?.toIntOrNull() ?: (i + 1),
+                name = s["name"]?.str().orEmpty(),
+                categoryId = s["category_id"]?.str().orEmpty(),
+                logo = s["stream_icon"]?.str()?.takeIf { it.startsWith("http") },
+            )
+        }
+        val counts = channels.groupingBy { it.categoryId }.eachCount()
+        val categories = cats.mapNotNull { c ->
+            val id = c["category_id"]?.str() ?: return@mapNotNull null
+            counts[id]?.let { n -> Category(id, c["category_name"]?.str().orEmpty(), n) }
+        }
+        categories to channels
+    }
+
+    /** Where the player opens a channel; TV Tender redirects it to the provider. */
+    fun streamUrl(channel: Channel): String = "${login.server}/live/${login.username}/${login.password}/${channel.id}.ts"
+
+    private fun JsonElement.str(): String? = (this as? JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.jsonPrimitive?.content
+}
