@@ -26,3 +26,32 @@ object Demo {
         Channel(10, 10, "Cartoon Time", "kids", p("Morning Cartoons", "6:00", "10:00", 0.55f), p("Adventure Hour", "10:00", "11:00", 0f)),
     )
 }
+
+/** Made-up schedules around now for the guide preview. */
+object DemoGuide {
+    private val shows = mapOf(
+        1 to listOf("Good Morning America" to 120, "Live with Kelly and Mark" to 60, "GMA3" to 60, "Local News at Noon" to 30, "General Hospital" to 60, "Tamron Hall" to 60),
+        2 to listOf("Today" to 120, "Today with Jenna" to 60, "Today 3rd Hour" to 60, "News 4 at Noon" to 30, "Days of Our Lives" to 60, "Access Daily" to 30),
+        3 to listOf("CBS Mornings" to 120, "Let's Make a Deal" to 60, "The Price Is Right" to 60, "The Young and the Restless" to 60, "The Bold and the Beautiful" to 30),
+        4 to listOf("Good Day" to 180, "The Kelly Clarkson Show" to 60, "Judge Judy" to 30, "Hot Bench" to 30, "The People's Court" to 60),
+        5 to listOf("Sesame Street" to 30, "Daniel Tiger" to 30, "Curious George" to 30, "Wild Kratts" to 30, "Nature Cat" to 30, "Arthur" to 30, "Clifford" to 30, "Molly of Denali" to 30, "Pinkalicious" to 30, "Elinor Wonders Why" to 30, "Work It Out Wombats" to 30, "Lyla in the Loop" to 30),
+        6 to listOf("Morning Forecast" to 60, "Weather Update" to 60, "Storm Watch" to 30, "Forecast Midday" to 90, "Weather Update" to 60),
+        7 to listOf("Headlines" to 30, "Business Today" to 30, "World Report" to 60, "Headlines" to 30, "Newsroom" to 90, "Inside Politics" to 60),
+        8 to listOf("Morning Highlights" to 120, "Golf: Final Round" to 210, "Postgame" to 30, "Sports Tonight" to 60),
+        9 to listOf("The Long Voyage" to 125, "Summer Matinee" to 110, "Night Train" to 95, "The Big Country" to 120),
+        10 to listOf("Morning Cartoons" to 240, "Adventure Hour" to 60, "Cartoon Classics" to 120),
+    )
+
+    /** Starts two hours ago, lined up so programmes are on at now (like the list's demo). */
+    fun programmes(channel: Channel): List<Programme> {
+        val list = shows[channel.id] ?: return emptyList()
+        val fmt = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
+        val hour = 3600_000L
+        var t = System.currentTimeMillis() / (hour / 2) * (hour / 2) - 2 * hour + (channel.id % 3) * 15 * 60_000L
+        return list.map { (title, minutes) ->
+            val start = t
+            t += minutes * 60_000L
+            Programme(title, fmt.format(java.util.Date(start)), fmt.format(java.util.Date(t)), 0f, start, t, "A made-up description of $title, a few sentences about what happens in this episode.")
+        }
+    }
+}

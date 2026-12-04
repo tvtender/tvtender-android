@@ -28,6 +28,8 @@ data class Channel(
     val next: Programme? = null,
     val favourite: Boolean = false,
     val logo: String? = null,
+    /** Matches the guide's <programme channel="…">; null when the channel has no guide. */
+    val epgId: String? = null,
 )
 
 /** The list a channel was picked from: Up/Down in the player stays in it. */

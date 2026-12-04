@@ -33,6 +33,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +70,7 @@ fun ChannelsScreen(
     startChannel: Int? = null,
     onToggleFavourite: (Channel) -> Unit = {},
     onPlay: (channel: Channel, list: List<Channel>, category: String) -> Unit = { _, _, _ -> },
+    onGuide: (Channel?) -> Unit = {},
 ) {
     val isFav = { ch: Channel -> ch.favourite || ch.id in favourites }
     val inCategory = { cat: String?, ch: Channel -> if (cat == FAVOURITES) isFav(ch) else ch.categoryId == cat }
@@ -82,7 +88,10 @@ fun ChannelsScreen(
     val now by produceState(System.currentTimeMillis()) { while (true) { delay(30_000); value = System.currentTimeMillis() } }
     val nowNext = { ch: Channel -> guide(ch) ?: if (ch.now != null || ch.next != null) NowNext(ch.now, ch.next, 0) else null }
 
-    Row(Modifier.fillMaxSize().background(Palette.bg).padding(24.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+    Row(
+        Modifier.fillMaxSize()
+            .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown && (it.key == Key.Guide || it.key == Key.Menu)) { onGuide(focused); true } else false }
+            .background(Palette.bg).padding(24.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         // Categories
         Column(Modifier.width(220.dp).fillMaxHeight()) {
             Text("TV Tender", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.text, modifier = Modifier.padding(start = 12.dp, bottom = 16.dp))

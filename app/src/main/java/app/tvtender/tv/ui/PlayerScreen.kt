@@ -31,15 +31,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import app.tvtender.tv.data.Channel
 import app.tvtender.tv.data.NowNext
@@ -54,27 +49,23 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(
     channels: List<Channel>,
     start: Channel,
+    player: ExoPlayer,
     streamUrl: (Channel) -> String,
     onBack: (Channel) -> Unit,
     guide: (Channel) -> NowNext? = { null },
     onWantGuide: (Channel) -> Unit = {},
     onWatching: (Channel) -> Unit = {},
+    onGuide: (Channel) -> Unit = {},
 ) {
-    val context = LocalContext.current
     var index by remember { mutableIntStateOf(channels.indexOf(start).coerceAtLeast(0)) }
     var banner by remember { mutableIntStateOf(0) } // bumps to show the channel name again
     var error by remember { mutableStateOf<String?>(null) }
     var retries by remember { mutableIntStateOf(0) }
     val channel = channels.getOrElse(index) { start }
 
-    val player = remember {
-        // TV Tender answers /live/... with a redirect to the provider, often from https to http.
-        val http = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setUserAgent(app.tvtender.tv.data.USER_AGENT)
-        ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build().apply { playWhenReady = true }
-    }
+    // The app's one player (see tvPlayer): the guide's preview may already be playing this channel.
     DisposableEffect(player) {
+        player.volume = 1f
         val listener = object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) {
                 error = "Can't play ${channels.getOrNull(index)?.name ?: "this channel"} right now."
@@ -84,15 +75,15 @@ fun PlayerScreen(
             }
         }
         player.addListener(listener)
-        onDispose { player.removeListener(listener); player.release() }
+        onDispose { player.removeListener(listener) }
     }
     LaunchedEffect(channel.id) {
         onWatching(channel)
         onWantGuide(channel)
         error = null
         retries = 0
-        player.setMediaItem(MediaItem.fromUri(streamUrl(channel)))
-        player.prepare()
+        val url = streamUrl(channel)
+        player.switchTo(url)
     }
     // Try again a few times: provider streams often drop for a moment.
     LaunchedEffect(error) {
@@ -133,16 +124,15 @@ fun PlayerScreen(
                     Key.DirectionUp, Key.ChannelUp -> { zap(-1); true }
                     Key.DirectionDown, Key.ChannelDown -> { zap(1); true }
                     Key.DirectionCenter, Key.Enter, Key.Info -> { banner++; true }
+                    // Android TV keeps the Guide button for its own app on many boxes, so Left and Menu open it too.
+                    Key.Guide, Key.DirectionLeft, Key.Menu -> { onGuide(channel); true }
                     else -> false
                 }
             }
             .focusable(),
     ) {
-        AndroidView(
-            // Not focusable: the remote's keys go to the Compose box above, and no keyboard is ever asked for.
-            factory = { PlayerView(it).apply { useController = false; this.player = player; keepScreenOn = true; isFocusable = false; descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } },
-            modifier = Modifier.fillMaxSize(),
-        )
+        // Not focusable: the remote's keys go to the Compose box above, and no keyboard is ever asked for.
+        VideoSurface(player, Modifier.fillMaxSize())
         if (banner >= 0 || error != null) {
             Column(
                 Modifier
