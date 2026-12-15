@@ -332,7 +332,7 @@ private fun Top(
                     }
                 }
             } else {
-                Text(if (channel == null) "" else "No guide for this channel", fontSize = 14.sp, color = Palette.muted)
+                Text(when { channel == null -> ""; rowProgs.isEmpty() -> "No guide for this channel"; else -> "No guide for this time" }, fontSize = 14.sp, color = Palette.muted)
             }
             Spacer(Modifier.height(6.dp))
             Text(selected?.description.orEmpty(), fontSize = 14.sp, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
@@ -451,18 +451,19 @@ private fun GuideRow(
             }
             Box(Modifier.width(gridWidth).fillMaxHeight()) {
                 val end = window + WINDOW
-                val shown = progs.filter { it.endMs > window && it.startMs < end }
                 val shape = RoundedCornerShape(2.dp)
-                if (shown.isEmpty()) {
-                    Box(
-                        Modifier.fillMaxSize().padding(vertical = 3.dp, horizontal = 2.dp).clip(shape)
-                            .background(if (isRow) Palette.highlight else Palette.cell).padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        Text("No guide", fontSize = 15.sp, color = if (isRow) Palette.onHighlightMuted else Palette.dim)
+                // Programmes in the window, with any gap in the guide filled by a cell showing the channel's name.
+                val shown = buildList {
+                    var t = window
+                    for (p in progs.sortedBy { it.startMs }) {
+                        if (p.endMs <= t || p.startMs >= end) continue
+                        if (p.startMs > t) add(Programme(ch.name, "", "", 0f, t, p.startMs) to true)
+                        add(p to false)
+                        t = p.endMs
                     }
+                    if (t < end) add(Programme(ch.name, "", "", 0f, t, end) to true)
                 }
-                shown.forEach { p ->
+                shown.forEach { (p, gap) ->
                     val left = x(maxOf(p.startMs, window))
                     val width = x(minOf(p.endMs, end)) - left
                     val focused = isRow && p.startMs <= at && p.endMs > at
@@ -480,9 +481,14 @@ private fun GuideRow(
                             .padding(horizontal = 10.dp),
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        val cont = if (p.startMs < window) "‹ " else ""
+                        val cont = if (p.startMs < window && !gap) "‹ " else ""
                         Text(
-                            cont + p.title, fontSize = 15.sp, color = if (focused) Palette.onHighlight else Palette.text,
+                            cont + p.title, fontSize = 15.sp,
+                            color = when {
+                                focused -> if (gap) Palette.onHighlightMuted else Palette.onHighlight
+                                gap || p.endMs <= now -> Palette.dim
+                                else -> Palette.text
+                            },
                             fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
