@@ -18,9 +18,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,7 +49,6 @@ enum class MenuItem(val label: String, val icon: ImageVector) {
  * Side menu for the TV's main screens: a slim column of icons at the left edge that widens, with
  * names, when focus moves into it (Left from the leftmost column). Right or Back closes it.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun TvMenu(selected: MenuItem, onSelect: (MenuItem) -> Unit, content: @Composable () -> Unit) {
     val state = rememberDrawerState(DrawerValue.Closed)
@@ -66,9 +63,9 @@ fun TvMenu(selected: MenuItem, onSelect: (MenuItem) -> Unit, content: @Composabl
         drawerContent = { value -> MenuItems(value, selected, onSelect) },
         scrimBrush = Brush.horizontalGradient(listOf(Palette.bg.copy(alpha = 0.92f), Color.Transparent)),
     ) {
-        // Leave room for the collapsed icon column.
-        // Coming back from the menu returns to where focus was, not whatever sits level with the menu item.
-        Box(Modifier.padding(start = 72.dp).focusRestorer()) { content() }
+        // Leave room for the collapsed icon column. No focusRestorer here: wrapped round the whole screen it
+        // stopped Left/Right moving between the screen's own columns (found on a real box).
+        Box(Modifier.padding(start = 72.dp)) { content() }
     }
 }
 

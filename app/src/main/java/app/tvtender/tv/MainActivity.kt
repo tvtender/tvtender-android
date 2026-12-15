@@ -3,6 +3,7 @@ package app.tvtender.tv
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -216,6 +217,13 @@ private fun App(store: LoginStore) {
         Screen.Loading -> Message("Loading channels…")
         is Screen.Failed -> Message(s.message, action = "Try again") { reload++ }
         is Screen.Channels -> key(s) {
+            // Back on the home screen goes back to the channel last watched, and never leaves the app (the Home
+            // button does that), so nobody ends up outside TV Tender by accident. The side menu's own Back,
+            // registered inside TvMenu, still closes the menu first.
+            BackHandler {
+                val last = s.lineup.channels.firstOrNull { it.id == prefs?.lastChannel } ?: return@BackHandler
+                screen = Screen.Playing(s.lineup, s.lineup.channels.filter { it.categoryId == last.categoryId }, last, last.categoryId)
+            }
             TvMenu(if (s.category == FAVOURITES) MenuItem.Favourites else MenuItem.LiveTv, menu(s.lineup)) {
                 ChannelsScreen(
                     categories = withFavourites(s.lineup),
