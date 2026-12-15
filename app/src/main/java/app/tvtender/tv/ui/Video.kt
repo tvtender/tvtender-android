@@ -18,7 +18,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -52,7 +58,8 @@ private object VideoCalls {
 
 // Follows TV Tender's /live redirect to the provider (OkHttp allows https to http) and counts connections.
 private val videoHttp = http.newBuilder()
-    .readTimeout(15, TimeUnit.SECONDS)
+    // A live stream that sends nothing for this long has stalled: the player reconnects (its own quick retries).
+    .readTimeout(8, TimeUnit.SECONDS)
     .eventListener(object : EventListener() {
         override fun callStart(call: Call) { VideoCalls.add(call) }
         override fun callEnd(call: Call) { VideoCalls.remove(call) }
@@ -64,8 +71,17 @@ private val videoHttp = http.newBuilder()
 @OptIn(UnstableApi::class)
 fun tvPlayer(context: Context): ExoPlayer {
     val http = OkHttpDataSource.Factory(videoHttp).setUserAgent(USER_AGENT)
+    // A refusal from the provider (4xx) goes straight to keepPlaying, which paces the next tries; other
+    // load errors keep ExoPlayer's own quick retries.
+    val errors = object : DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            val e = info.exception
+            if (e is HttpDataSource.InvalidResponseCodeException && e.responseCode in 400..499) return C.TIME_UNSET
+            return super.getRetryDelayMsFor(info)
+        }
+    }
     return ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)).setLoadErrorHandlingPolicy(errors))
         .build()
         .apply { playWhenReady = true }
 }
@@ -106,7 +122,12 @@ fun ChannelPreview(player: ExoPlayer, url: String?, modifier: Modifier, settleMs
         player.addListener(l)
         onDispose { player.removeListener(l) }
     }
-    LaunchedEffect(url) {
+    // Home button: close the stream; back in the app, open it again.
+    var resumed by remember { mutableStateOf(0) }
+    var inBackground by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { inBackground = true; player.stop() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { if (inBackground) { inBackground = false; resumed++ } }
+    LaunchedEffect(url, resumed) {
         if (url != null && player.isOn(url)) return@LaunchedEffect
         player.stop() // the old channel goes at once, the new one after a pause
         failed = false
@@ -132,10 +153,11 @@ fun Player.playUrl(url: String) {
 
 /**
  * Switches the player to [url]. The old stream's connection is closed first (waiting up to 2 seconds
- * for it), so a provider that allows one stream at a time doesn't refuse the new one.
+ * for it), so a provider that allows one stream at a time doesn't refuse the new one. [force] reconnects
+ * even when it's already on [url] (a stream that froze).
  */
-suspend fun Player.switchTo(url: String) {
-    if (isOn(url)) return
+suspend fun Player.switchTo(url: String, force: Boolean = false) {
+    if (!force && isOn(url)) return
     stop()
     withTimeoutOrNull(2000) { VideoCalls.open.first { it == 0 } }
     playUrl(url)

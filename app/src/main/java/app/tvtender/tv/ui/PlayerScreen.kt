@@ -79,7 +79,7 @@ private const val PAGE = 8
  * - Right: back to the channel watched before
  * - OK/Info: channel name and what's on
  * - Back: TV guide · Menu: options
- * A channel that stops is tried again a few times before saying so.
+ * A channel that fails or freezes is tried again for as long as it's on screen (see [keepPlaying]).
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -101,42 +101,19 @@ fun PlayerScreen(
     var index by remember { mutableIntStateOf(channels.indexOf(start).coerceAtLeast(0)) }
     var previous by remember { mutableIntStateOf(-1) }
     var banner by remember { mutableIntStateOf(0) } // bumps to show the channel name again
-    var error by remember { mutableStateOf<String?>(null) }
-    var retries by remember { mutableIntStateOf(0) }
     var overlay by remember { mutableStateOf(startOverlay) }
     var pick by remember { mutableIntStateOf(index) } // selection in the channel list
     val channel = channels.getOrElse(index) { start }
 
     // The app's one player (see tvPlayer): the guide's preview may already be playing this channel.
-    DisposableEffect(player) {
-        player.volume = 1f
-        val listener = object : Player.Listener {
-            override fun onPlayerError(e: PlaybackException) {
-                error = "Can't play ${channels.getOrNull(index)?.name ?: "this channel"} right now."
-            }
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) { error = null; retries = 0 }
-            }
-        }
-        player.addListener(listener)
-        onDispose { player.removeListener(listener) }
-    }
+    LaunchedEffect(player) { player.volume = 1f }
     LaunchedEffect(channel.id) {
         onWatching(channel)
         onWantGuide(channel)
-        error = null
-        retries = 0
-        val url = streamUrl(channel)
-        player.switchTo(url)
     }
-    // Try again a few times: provider streams often drop for a moment.
-    LaunchedEffect(error) {
-        if (error != null && retries < 3) {
-            delay(3000)
-            retries++
-            player.prepare()
-        }
-    }
+    // Starts the channel and keeps it going: retries, frozen streams, lost internet, the Home button.
+    val playback = keepPlaying(player, streamUrl(channel))
+    val error = troubleText(playback, channel.name)
     LaunchedEffect(banner, channel.id) { delay(4000); banner = -1 }
 
     val view = androidx.compose.ui.platform.LocalView.current
@@ -222,9 +199,7 @@ fun PlayerScreen(
                     g.now?.let { Text("Now  ${it.start}–${it.end}  ${it.title}", fontSize = 17.sp, color = Palette.text) }
                     g.next?.let { Text("Next  ${it.start}  ${it.title}", fontSize = 15.sp, color = Palette.muted) }
                 }
-                error?.let {
-                    Text(if (retries < 3) "$it Trying again…" else "$it Try another channel, or try again later.", fontSize = 16.sp, color = Palette.amber)
-                }
+                error?.let { Text(it, fontSize = 16.sp, color = Palette.amber) }
             }
         }
         when (overlay) {
