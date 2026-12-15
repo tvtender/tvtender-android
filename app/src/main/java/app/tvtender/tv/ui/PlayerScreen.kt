@@ -186,6 +186,9 @@ fun PlayerScreen(
     ) {
         // Not focusable: the remote's keys go to the Compose box above, and no keyboard is ever asked for.
         VideoSurface(player, Modifier.fillMaxSize())
+        if (overlay == Overlay.None) {
+            LoadingOverlay(playback.loading, Modifier.fillMaxSize())
+        }
         if ((banner >= 0 || error != null) && overlay == Overlay.None) {
             Column(
                 Modifier

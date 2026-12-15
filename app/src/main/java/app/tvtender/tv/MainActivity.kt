@@ -69,6 +69,8 @@ class MainActivity : ComponentActivity() {
                         filesDir,
                         when (screen) { "player-channels" -> Overlay.Channels; "player-options" -> Overlay.Options; else -> Overlay.None },
                     )
+                    // A stream address that never answers: the player stays loading.
+                    "player-loading" -> DemoPlayer(filesDir, Overlay.None, stuck = true)
                     "setup-found" -> SetupScreen(scanning = false, found = listOf(FoundServer("192.168.1.10:3100", "0.8.2")))
                     "setup-typed" -> SetupScreen(scanning = false, found = emptyList(), initialAddress = "tv.example.com", initialCode = "K7QF2M9", focusCode = true)
                     "setup-error" -> SetupScreen(
@@ -303,14 +305,14 @@ private fun DemoGuide(filesDir: java.io.File) {
 
 /** The player with made-up channels, all showing files/preview.ts (see DemoGuide). */
 @Composable
-private fun DemoPlayer(filesDir: java.io.File, overlay: Overlay) {
+private fun DemoPlayer(filesDir: java.io.File, overlay: Overlay, stuck: Boolean = false) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val player = remember { tvPlayer(context) }
     DisposableEffect(player) { onDispose { player.release() } }
     val channels = Demo.channels.filter { it.categoryId != "fav" }
     PlayerScreen(
         channels, channels[2], player,
-        streamUrl = { "file://$filesDir/preview.ts?${it.id}" },
+        streamUrl = { if (stuck) "http://10.255.255.1/live/${it.id}.ts" else "file://$filesDir/preview.ts?${it.id}" },
         guide = { app.tvtender.tv.data.NowNext(it.now, it.next, System.currentTimeMillis()) },
         isFavourite = { it.favourite },
         startOverlay = overlay,

@@ -27,8 +27,11 @@ import kotlinx.coroutines.delay
 /** Why the channel on screen isn't playing. */
 enum class Trouble { Offline, Refused, NotResponding, Stopped, CantPlay }
 
-/** What [keepPlaying] reports: the trouble, if any, and how many tries in a row have failed. */
-data class PlaybackState(val trouble: Trouble?, val failures: Int)
+/**
+ * What [keepPlaying] reports: the trouble, if any, how many tries in a row have failed, and whether the
+ * channel is still loading (connecting or buffering, with nothing wrong yet).
+ */
+data class PlaybackState(val trouble: Trouble?, val failures: Int, val loading: Boolean = false)
 
 private const val TAG = "TvPlayback"
 
@@ -64,6 +67,7 @@ fun keepPlaying(player: ExoPlayer, url: String): PlaybackState {
     var ready by remember(url) { mutableStateOf(false) }
     var kick by remember(url) { mutableIntStateOf(0) } // each bump reconnects
     var inBackground by remember { mutableStateOf(false) }
+    var playerState by remember { mutableIntStateOf(player.playbackState) }
 
     fun fail(t: Trouble) {
         trouble = t
@@ -94,6 +98,7 @@ fun keepPlaying(player: ExoPlayer, url: String): PlaybackState {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                playerState = state
                 if (state == Player.STATE_READY) {
                     trouble = null
                     ready = true
@@ -164,7 +169,8 @@ fun keepPlaying(player: ExoPlayer, url: String): PlaybackState {
         }
     }
 
-    return PlaybackState(trouble, failures)
+    val loading = trouble == null && !inBackground && playerState != Player.STATE_READY && playerState != Player.STATE_ENDED
+    return PlaybackState(trouble, failures, loading)
 }
 
 @OptIn(UnstableApi::class)
