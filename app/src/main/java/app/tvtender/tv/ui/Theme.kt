@@ -5,14 +5,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 
-// Same palette as the TV Tender admin and site.
+// TV Tender's blue and amber on a cool near-black; flat surfaces, hairlines, one pale highlight.
 object Palette {
-    val bg = Color(0xFF161616)
-    val panel = Color(0xFF232323)
-    val panel2 = Color(0xFF2E2E2E)
-    val border = Color(0xFF3D3D3D)
-    val text = Color(0xFFFFFFFF)
-    val muted = Color(0xFFADADAD)
+    val bg = Color(0xFF0E1115)
+    val panel = Color(0xFF171B21)
+    val panel2 = Color(0xFF1E242B)
+    val border = Color(0xFF232A32)
+    val text = Color(0xFFE8ECF1)
+    val muted = Color(0xFF8A95A2)
+    val dim = Color(0xFF5F6A76)
+    /** Guide cells: a little see-through, so the now line shows behind them. */
+    val cell = Color(0xE0181D23)
+    val cellOn = Color(0xE61E242B)
+    /** The one highlight: a pale bar with dark text, easy to see from across the room. */
+    val highlight = Color(0xFFE3EBF4)
+    val onHighlight = Color(0xFF0B1520)
+    val onHighlightMuted = Color(0xFF4C5C6D)
     val accent = Color(0xFF479EF5)
     val brand = Color(0xFF115EA3)
     val amber = Color(0xFFF5A524)

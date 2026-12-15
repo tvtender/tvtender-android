@@ -1,0 +1,570 @@
+package app.tvtender.tv.ui
+
+import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+import app.tvtender.tv.R
+import app.tvtender.tv.data.Category
+import app.tvtender.tv.data.Channel
+import app.tvtender.tv.data.FAVOURITES
+import app.tvtender.tv.data.Programme
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import java.util.Date
+
+/** The "All channels" group. */
+const val ALL = "all"
+
+/** What's open over the guide. Back (or Left at the guide's left edge) opens the next one; Back on the menu leaves the app. */
+enum class Panel { None, Groups, Menu }
+
+private enum class MenuEntry(val label: String, val icon: ImageVector) {
+    LiveTv("Live TV", Icons.Filled.LiveTv),
+    Favourites("Favourites", Icons.Filled.Star),
+    Settings("Settings", Icons.Filled.Settings),
+}
+
+private const val HALF_HOUR = 30 * 60_000L
+private const val WINDOW = 4 * HALF_HOUR // two hours across the screen; no catch-up, so it starts at now
+private val RAIL = 56.dp
+private val ROW = 50.dp
+private val CHANNEL_COL = 208.dp
+private const val PAGE = 5 // rows on screen
+
+/**
+ * The app's home: the TV guide for one channel group, with the selected channel playing muted top left.
+ *
+ * Keys (all handled here, not by Android's focus search, so they always do the same thing):
+ * - Guide: Up/Down channel, Right/Left programme, channel or page keys a page, OK watch, hold OK favourite.
+ *   Back, or Left on the programme on now, opens the groups.
+ * - Groups: Up/Down pick (the guide follows), OK or Right shows it. Back or Left opens the menu.
+ * - Menu: Up/Down, OK. Right goes back to the groups. Back leaves the app.
+ */
+@Composable
+fun HomeScreen(
+    categories: List<Category>,
+    channels: List<Channel>,
+    programmes: (Channel) -> List<Programme>,
+    onWant: (Channel) -> Unit = {},
+    favourites: Set<Int> = emptySet(),
+    playingId: Int? = null,
+    startCategory: String? = null,
+    startChannel: Int? = null,
+    startPanel: Panel = Panel.None,
+    player: ExoPlayer? = null,
+    previewUrl: ((Channel) -> String)? = null,
+    onPlay: (channel: Channel, list: List<Channel>, category: String) -> Unit = { _, _, _ -> },
+    onToggleFavourite: (Channel) -> Unit = {},
+    onSettings: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
+    val now by produceState(System.currentTimeMillis()) { while (true) { delay(15_000); value = System.currentTimeMillis() } }
+    val isFav = { ch: Channel -> ch.favourite || ch.id in favourites }
+
+    // Favourites and All channels come first, then the server's groups.
+    val groups = remember(categories, channels, favourites) {
+        listOf(Category(FAVOURITES, "Favourites", channels.count(isFav)), Category(ALL, "All channels", channels.size)) +
+            categories.filter { it.id != FAVOURITES }
+    }
+    val inGroup = { g: String, ch: Channel -> when (g) { FAVOURITES -> isFav(ch); ALL -> true; else -> ch.categoryId == g } }
+    var group by remember {
+        mutableStateOf(
+            startCategory?.takeIf { s -> groups.any { it.id == s } }
+                ?: channels.firstOrNull { it.id == (startChannel ?: playingId) }?.categoryId?.takeIf { s -> groups.any { it.id == s } }
+                ?: groups.getOrNull(2)?.id ?: ALL,
+        )
+    }
+    val shown = remember(group, channels, favourites) { channels.filter { inGroup(group, it) } }
+    var row by remember { mutableIntStateOf(shown.indexOfFirst { it.id == (startChannel ?: playingId) }.coerceAtLeast(0)) }
+    // The time the selection follows: Up/Down picks the programme on at this time on the next channel.
+    var at by remember { mutableLongStateOf(0L) }
+    val atNow = maxOf(at, now)
+    val windowStart = now / HALF_HOUR * HALF_HOUR
+    var windowShift by remember { mutableIntStateOf(0) } // half hours the window has moved right
+    val window = windowStart + windowShift * HALF_HOUR
+
+    var panel by remember { mutableStateOf(startPanel) }
+    var groupPick by remember { mutableIntStateOf(groups.indexOfFirst { it.id == group }.coerceAtLeast(0)) }
+    var menuPick by remember { mutableIntStateOf(if (group == FAVOURITES) 1 else 0) }
+    var held by remember { mutableStateOf(false) } // OK is being held: a favourite, not a play
+
+    val channel = shown.getOrNull(row)
+    val rowProgs = channel?.let(programmes).orEmpty()
+    val selected = rowProgs.firstOrNull { it.startMs <= atNow && it.endMs > atNow }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (row - 1).coerceAtLeast(0))
+    LaunchedEffect(row, group) { keepRowVisible(list, row) }
+
+    fun showGroup(id: String) {
+        if (id == group) return
+        val keep = channel?.id
+        group = id
+        val next = channels.filter { inGroup(id, it) }
+        row = next.indexOfFirst { it.id == keep }.coerceAtLeast(0)
+    }
+    fun keepVisible(start: Long, end: Long) {
+        val w = windowStart + windowShift * HALF_HOUR
+        if (start < w) windowShift = ((start - windowStart) / HALF_HOUR).toInt().coerceAtLeast(0)
+        else if (minOf(end, start + 2 * HALF_HOUR) > w + WINDOW) windowShift = (((start - windowStart) / HALF_HOUR).toInt() - 1).coerceAtLeast(0)
+    }
+    // Right/Left through the row's programmes. Returns false at the programme on now (Left then opens the groups).
+    fun step(dir: Int): Boolean {
+        val cur = selected
+        if (dir < 0 && (cur?.startMs ?: atNow) <= now) return false
+        val target = if (dir > 0) rowProgs.firstOrNull { it.startMs >= (cur?.endMs ?: atNow) }
+        else rowProgs.lastOrNull { it.endMs <= (cur?.startMs ?: atNow) && it.endMs > now }
+        if (target != null) {
+            at = maxOf(target.startMs, now)
+            keepVisible(target.startMs, target.endMs)
+        } else {
+            at = maxOf(atNow + dir * HALF_HOUR, now)
+            keepVisible(at, at + HALF_HOUR)
+        }
+        if (at <= now) { at = 0L; windowShift = 0 }
+        return true
+    }
+    fun menuChoose(entry: MenuEntry) {
+        when (entry) {
+            MenuEntry.LiveTv -> { showGroup(if (group == FAVOURITES) ALL else group); panel = Panel.None }
+            MenuEntry.Favourites -> { showGroup(FAVOURITES); panel = Panel.None }
+            MenuEntry.Settings -> onSettings()
+        }
+    }
+
+    // Back: guide → groups → menu → out of the app.
+    BackHandler {
+        when (panel) {
+            Panel.None -> { groupPick = groups.indexOfFirst { it.id == group }.coerceAtLeast(0); panel = Panel.Groups }
+            Panel.Groups -> { menuPick = if (group == FAVOURITES) 1 else 0; panel = Panel.Menu }
+            Panel.Menu -> (context as? Activity)?.finish()
+        }
+    }
+
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.bg)
+            .focusRequester(focus)
+            .onPreviewKeyEvent { e ->
+                val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                // OK: a short press acts when it's let go; held, it adds or removes a favourite (guide only).
+                if (ok && panel == Panel.None) {
+                    if (e.type == KeyEventType.KeyDown) {
+                        if (e.nativeKeyEvent.repeatCount > 0 && !held) { held = true; channel?.let(onToggleFavourite) }
+                    } else if (e.type == KeyEventType.KeyUp) {
+                        if (!held) channel?.let { onPlay(it, shown, group) }
+                        held = false
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent ok
+                when (panel) {
+                    Panel.None -> when (e.key) {
+                        Key.DirectionUp -> { if (shown.isNotEmpty()) row = (row - 1).mod(shown.size); true }
+                        Key.DirectionDown -> { if (shown.isNotEmpty()) row = (row + 1).mod(shown.size); true }
+                        Key.ChannelUp, Key.PageUp, Key.MediaRewind -> { row = (row - PAGE).coerceAtLeast(0); true }
+                        Key.ChannelDown, Key.PageDown, Key.MediaFastForward -> { row = (row + PAGE).coerceAtMost((shown.size - 1).coerceAtLeast(0)); true }
+                        Key.DirectionRight -> { step(1); true }
+                        Key.DirectionLeft -> {
+                            if (!step(-1)) { groupPick = groups.indexOfFirst { it.id == group }.coerceAtLeast(0); panel = Panel.Groups }
+                            true
+                        }
+                        Key.Menu -> { menuPick = if (group == FAVOURITES) 1 else 0; panel = Panel.Menu; true }
+                        else -> false
+                    }
+                    Panel.Groups -> when (e.key) {
+                        Key.DirectionUp -> { groupPick = (groupPick - 1).coerceAtLeast(0); showGroup(groups[groupPick].id); true }
+                        Key.DirectionDown -> { groupPick = (groupPick + 1).coerceAtMost(groups.lastIndex); showGroup(groups[groupPick].id); true }
+                        Key.ChannelUp, Key.PageUp -> { groupPick = (groupPick - 8).coerceAtLeast(0); showGroup(groups[groupPick].id); true }
+                        Key.ChannelDown, Key.PageDown -> { groupPick = (groupPick + 8).coerceAtMost(groups.lastIndex); showGroup(groups[groupPick].id); true }
+                        Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { showGroup(groups[groupPick].id); panel = Panel.None; true }
+                        Key.DirectionLeft, Key.Menu -> { menuPick = if (group == FAVOURITES) 1 else 0; panel = Panel.Menu; true }
+                        else -> false
+                    }
+                    Panel.Menu -> when (e.key) {
+                        Key.DirectionUp -> { menuPick = (menuPick - 1).coerceAtLeast(0); true }
+                        Key.DirectionDown -> { menuPick = (menuPick + 1).coerceAtMost(MenuEntry.entries.lastIndex); true }
+                        Key.DirectionRight -> { groupPick = groups.indexOfFirst { it.id == group }.coerceAtLeast(0); panel = Panel.Groups; true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { menuChoose(MenuEntry.entries[menuPick]); true }
+                        Key.DirectionLeft, Key.Menu -> true
+                        else -> false
+                    }
+                }
+            }
+            .focusable(),
+    ) {
+        Column(Modifier.fillMaxSize().padding(start = RAIL)) {
+            Top(channel, selected, rowProgs, now, timeFormat, player, previewUrl, playingId)
+            GuideGrid(
+                groupName = groups.firstOrNull { it.id == group }?.name.orEmpty(),
+                channels = shown, programmes = programmes, onWant = onWant, list = list,
+                row = row, at = atNow, now = now, window = window, isFav = isFav, playingId = playingId,
+                timeFormat = timeFormat,
+                empty = if (group == FAVOURITES) "No favourites yet. Hold OK on a channel to add it." else "No channels in this group.",
+            )
+        }
+        Rail(if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv)
+
+        if (panel != Panel.None) Box(Modifier.fillMaxSize().background(Palette.bg.copy(alpha = 0.6f)))
+        if (panel == Panel.Groups) GroupsPanel(groups, groupPick, group, Modifier.padding(start = RAIL))
+        if (panel == Panel.Menu) MenuPanel(menuPick, if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv)
+    }
+}
+
+private suspend fun keepRowVisible(list: LazyListState, row: Int) {
+    val first = list.firstVisibleItemIndex
+    if (row < first + 1 || row > first + PAGE - 2) list.animateScrollToItem((row - 1).coerceAtLeast(0))
+}
+
+// ---------- Top: preview and what's selected ----------
+
+@Composable
+private fun Top(
+    channel: Channel?,
+    selected: Programme?,
+    rowProgs: List<Programme>,
+    now: Long,
+    timeFormat: java.text.DateFormat,
+    player: ExoPlayer?,
+    previewUrl: ((Channel) -> String)?,
+    playingId: Int?,
+) {
+    Row(Modifier.fillMaxWidth().height(222.dp).padding(start = 20.dp, top = 22.dp, end = 28.dp, bottom = 20.dp)) {
+        val shape = RoundedCornerShape(3.dp)
+        Box(Modifier.size(width = 320.dp, height = 180.dp).clip(shape).background(Color.Black).border(1.dp, Palette.border, shape)) {
+            if (player != null && previewUrl != null) ChannelPreview(player, channel?.let(previewUrl), Modifier.fillMaxSize())
+        }
+        Spacer(Modifier.width(24.dp))
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            if (channel != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Logo(channel, Modifier.size(width = 34.dp, height = 20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("${channel.number}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                    Spacer(Modifier.width(8.dp))
+                    Text(channel.name, fontSize = 15.sp, color = if (channel.id == playingId) Palette.accent else Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                selected?.title ?: channel?.name.orEmpty(),
+                fontSize = 26.sp, fontWeight = FontWeight.Normal, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            if (selected != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${timeFormat.format(Date(selected.startMs))} – ${timeFormat.format(Date(selected.endMs))}", fontSize = 14.sp, color = Palette.muted)
+                    Spacer(Modifier.width(12.dp))
+                    if (selected.startMs <= now) {
+                        Box(Modifier.size(width = 96.dp, height = 2.dp).background(Palette.border)) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(selected.progressAt(now)).background(Palette.accent))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text("${((selected.endMs - now) / 60_000).coerceAtLeast(1)} min left", fontSize = 14.sp, color = Palette.muted)
+                    } else {
+                        Text("Starts in ${minutes(selected.startMs - now)}", fontSize = 14.sp, color = Palette.muted)
+                    }
+                }
+            } else {
+                Text(if (channel == null) "" else "No guide for this channel", fontSize = 14.sp, color = Palette.muted)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(selected?.description.orEmpty(), fontSize = 14.sp, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
+            Spacer(Modifier.weight(1f))
+            val next = rowProgs.firstOrNull { it.startMs >= (selected?.endMs ?: Long.MAX_VALUE) }
+            if (next != null) {
+                Row {
+                    Text("NEXT", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.dim, letterSpacing = 1.sp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("${timeFormat.format(Date(next.startMs))}  ${next.title}", fontSize = 14.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Spacer(Modifier.width(20.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(timeFormat.format(Date(now)), fontSize = 20.sp, fontWeight = FontWeight.Light, color = Palette.text)
+            Text(android.text.format.DateFormat.format("EEE d MMM", Date(now)).toString().uppercase(), fontSize = 12.sp, color = Palette.muted, letterSpacing = 1.sp)
+        }
+    }
+}
+
+private fun minutes(ms: Long): String {
+    val m = (ms / 60_000).coerceAtLeast(1)
+    return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
+}
+
+@Composable
+private fun Logo(ch: Channel, modifier: Modifier) {
+    val shape = RoundedCornerShape(2.dp)
+    Box(modifier.clip(shape).border(1.dp, Palette.border, shape).padding(2.dp), contentAlignment = Alignment.Center) {
+        if (ch.logo != null) AsyncImage(ch.logo, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        else Text(ch.name.take(3).uppercase(), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Palette.muted, maxLines = 1)
+    }
+}
+
+// ---------- The guide grid ----------
+
+@Composable
+private fun GuideGrid(
+    groupName: String,
+    channels: List<Channel>,
+    programmes: (Channel) -> List<Programme>,
+    onWant: (Channel) -> Unit,
+    list: LazyListState,
+    row: Int,
+    at: Long,
+    now: Long,
+    window: Long,
+    isFav: (Channel) -> Boolean,
+    playingId: Int?,
+    timeFormat: java.text.DateFormat,
+    empty: String,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(start = 20.dp, end = 28.dp)) {
+        val gridWidth = maxWidth - CHANNEL_COL
+        val x = { t: Long -> gridWidth * ((t - window).toFloat() / WINDOW) }
+        val nowX = CHANNEL_COL + x(now)
+        val showNow = now in window..(window + WINDOW)
+        // The now line runs behind the cells (they're a little see-through).
+        if (showNow) Box(Modifier.offset(x = nowX).padding(top = 30.dp).width(1.dp).fillMaxHeight().background(Palette.accent.copy(alpha = 0.7f)))
+        Column {
+            Row(Modifier.height(30.dp).fillMaxWidth()) {
+                Row(Modifier.width(CHANNEL_COL).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${groupName.uppercase()} · ${channels.size}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.width(8.dp))
+                    Text("◂ Groups", fontSize = 11.sp, color = Palette.dim, maxLines = 1)
+                }
+                Box(Modifier.width(gridWidth).fillMaxHeight()) {
+                    for (i in 0 until WINDOW / HALF_HOUR) {
+                        val t = window + i * HALF_HOUR
+                        Box(Modifier.offset(x = x(t)).width(1.dp).height(8.dp).align(Alignment.BottomStart).background(Palette.border))
+                        Text(timeFormat.format(Date(t)), fontSize = 12.sp, color = Palette.muted, modifier = Modifier.offset(x = x(t) + 6.dp).align(Alignment.CenterStart))
+                    }
+                    if (showNow) Box(Modifier.offset(x = x(now) - 3.dp, y = 3.dp).size(6.dp).align(Alignment.BottomStart).clip(CircleShape).background(Palette.accent))
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
+            if (channels.isEmpty()) {
+                Text(empty, fontSize = 16.sp, color = Palette.muted, modifier = Modifier.padding(top = 24.dp))
+            }
+            LazyColumn(state = list, userScrollEnabled = false) {
+                itemsIndexed(channels, key = { _, c -> c.id }) { i, ch ->
+                    LaunchedEffect(ch.id) { onWant(ch) }
+                    GuideRow(ch, programmes(ch), i == row, at, now, window, gridWidth, x, isFav(ch), ch.id == playingId, timeFormat)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideRow(
+    ch: Channel,
+    progs: List<Programme>,
+    isRow: Boolean,
+    at: Long,
+    now: Long,
+    window: Long,
+    gridWidth: Dp,
+    x: (Long) -> Dp,
+    favourite: Boolean,
+    playing: Boolean,
+    timeFormat: java.text.DateFormat,
+) {
+    Column {
+        Row(Modifier.height(ROW - 1.dp)) {
+            Row(
+                Modifier.width(CHANNEL_COL).fillMaxHeight().background(if (isRow) Palette.panel else Color.Transparent).padding(start = 6.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${ch.number}", fontSize = 14.sp, color = Palette.dim, maxLines = 1, modifier = Modifier.width(36.dp))
+                Logo(ch, Modifier.size(width = 40.dp, height = 24.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    ch.name, fontSize = 16.sp, color = if (playing) Palette.accent else Palette.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                if (favourite) { Spacer(Modifier.width(6.dp)); Text("★", fontSize = 12.sp, color = Palette.amber) }
+            }
+            Box(Modifier.width(gridWidth).fillMaxHeight()) {
+                val end = window + WINDOW
+                val shown = progs.filter { it.endMs > window && it.startMs < end }
+                val shape = RoundedCornerShape(2.dp)
+                if (shown.isEmpty()) {
+                    Box(
+                        Modifier.fillMaxSize().padding(vertical = 4.dp, horizontal = 2.dp).clip(shape)
+                            .background(if (isRow) Palette.highlight else Palette.cell).padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text("No guide", fontSize = 15.sp, color = if (isRow) Palette.onHighlightMuted else Palette.dim)
+                    }
+                }
+                shown.forEach { p ->
+                    val left = x(maxOf(p.startMs, window))
+                    val width = x(minOf(p.endMs, end)) - left
+                    val focused = isRow && p.startMs <= at && p.endMs > at
+                    val airing = p.startMs <= now && p.endMs > now
+                    Column(
+                        Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp).clip(shape)
+                            .background(when { focused -> Palette.highlight; airing -> Palette.cellOn; else -> Palette.cell })
+                            .padding(horizontal = 10.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        val cont = if (p.startMs < window) "‹ " else ""
+                        Text(
+                            cont + p.title, fontSize = 15.sp, color = if (focused) Palette.onHighlight else Palette.text,
+                            fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        if (width > 90.dp) Text(
+                            timeFormat.format(Date(p.startMs)), fontSize = 11.sp, color = if (focused) Palette.onHighlightMuted else Palette.dim, maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border.copy(alpha = 0.6f)))
+    }
+}
+
+// ---------- Rail, groups, menu ----------
+
+@Composable
+private fun Rail(active: MenuEntry) {
+    Column(
+        Modifier.width(RAIL).fillMaxHeight().background(Palette.bg),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(28.dp))
+        MenuEntry.entries.forEach { e ->
+            Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                if (e == active) Box(Modifier.align(Alignment.CenterStart).width(2.dp).height(24.dp).background(Palette.accent))
+                Icon(e.icon, contentDescription = e.label, tint = if (e == active) Palette.text else Palette.dim, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+    Box(Modifier.offset(x = RAIL - 1.dp).width(1.dp).fillMaxHeight().background(Palette.border))
+}
+
+@Composable
+private fun GroupsPanel(groups: List<Category>, pick: Int, current: String, modifier: Modifier) {
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (pick - 3).coerceAtLeast(0))
+    LaunchedEffect(pick) {
+        val first = list.firstVisibleItemIndex
+        val visible = list.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+        if (pick < first + 1 || pick > first + visible - 2) list.animateScrollToItem((pick - 3).coerceAtLeast(0))
+    }
+    Row(modifier.fillMaxHeight()) {
+        Column(Modifier.width(300.dp).fillMaxHeight().background(Palette.panel).padding(vertical = 24.dp)) {
+            Text("GROUPS", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 24.dp))
+            Spacer(Modifier.height(12.dp))
+            LazyColumn(state = list, userScrollEnabled = false) {
+                itemsIndexed(groups, key = { _, g -> g.id }) { i, g ->
+                    val on = i == pick
+                    Row(
+                        Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 12.dp).clip(RoundedCornerShape(2.dp))
+                            .background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (g.id == current) Box(Modifier.size(5.dp).clip(CircleShape).background(if (on) Palette.onHighlight else Palette.accent))
+                        else Spacer(Modifier.width(5.dp))
+                        Spacer(Modifier.width(10.dp))
+                        if (g.id == FAVOURITES) { Text("★", fontSize = 13.sp, color = Palette.amber); Spacer(Modifier.width(8.dp)) }
+                        Text(g.name, fontSize = 16.sp, color = if (on) Palette.onHighlight else Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("${g.count}", fontSize = 13.sp, color = if (on) Palette.onHighlightMuted else Palette.dim)
+                    }
+                }
+            }
+        }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
+    }
+}
+
+@Composable
+private fun MenuPanel(pick: Int, active: MenuEntry) {
+    Row(Modifier.fillMaxHeight()) {
+        Column(Modifier.width(240.dp).fillMaxHeight().background(Palette.panel).padding(vertical = 24.dp)) {
+            Image(painterResource(R.drawable.logo), contentDescription = "TV Tender", modifier = Modifier.padding(start = 20.dp).height(24.dp))
+            Spacer(Modifier.height(24.dp))
+            MenuEntry.entries.forEachIndexed { i, e ->
+                val on = i == pick
+                Row(
+                    Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp).clip(RoundedCornerShape(2.dp))
+                        .background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        e.icon, contentDescription = null, modifier = Modifier.size(20.dp),
+                        tint = when { on -> Palette.onHighlight; e == MenuEntry.Favourites -> Palette.amber; e == active -> Palette.text; else -> Palette.muted },
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Text(e.label, fontSize = 16.sp, color = when { on -> Palette.onHighlight; e == active -> Palette.text; else -> Palette.muted })
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Text("Back again to close TV Tender", fontSize = 12.sp, color = Palette.dim, modifier = Modifier.padding(horizontal = 22.dp))
+        }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
+    }
+}

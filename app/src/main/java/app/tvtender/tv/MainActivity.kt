@@ -3,7 +3,6 @@ package app.tvtender.tv
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +28,6 @@ import app.tvtender.tv.data.Category
 import app.tvtender.tv.data.Channel
 import app.tvtender.tv.data.Demo
 import app.tvtender.tv.data.Discovery
-import app.tvtender.tv.data.FAVOURITES
 import app.tvtender.tv.data.GuideCache
 import app.tvtender.tv.data.TvPrefs
 import app.tvtender.tv.data.FoundServer
@@ -39,13 +37,11 @@ import app.tvtender.tv.data.LoginStore
 import app.tvtender.tv.data.SetupResult
 import app.tvtender.tv.data.TvTenderServer
 import app.tvtender.tv.data.Xtream
-import app.tvtender.tv.ui.ChannelsScreen
-import app.tvtender.tv.ui.GuideScreen
-import app.tvtender.tv.ui.MenuItem
+import app.tvtender.tv.ui.HomeScreen
+import app.tvtender.tv.ui.Panel
 import app.tvtender.tv.ui.Overlay
 import app.tvtender.tv.ui.Palette
 import app.tvtender.tv.ui.SettingsScreen
-import app.tvtender.tv.ui.TvMenu
 import app.tvtender.tv.ui.PlayerScreen
 import app.tvtender.tv.ui.SetupScreen
 import app.tvtender.tv.ui.TvTenderTheme
@@ -56,16 +52,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Screenshots of single screens with made-up data:
-        // `adb shell am start -n app.tvtender.tv/.MainActivity --es screen channels` (or setup-found, setup-typed, setup-error).
+        // `adb shell am start -n app.tvtender.tv/.MainActivity --es screen home` (or setup-found, setup-typed, setup-error).
         val screen = intent.getStringExtra("screen")
         setContent {
             TvTenderTheme {
                 when (screen) {
-                    "channels" -> TvMenu(MenuItem.LiveTv, {}) { ChannelsScreen(Demo.categories, Demo.channels) }
-                    "settings", "settings-confirm" -> TvMenu(MenuItem.Settings, {}) {
+                    "settings", "settings-confirm" ->
                         SettingsScreen("Living room", "tv.example.com", appVersion(this), confirming = screen == "settings-confirm")
-                    }
-                    "guide" -> DemoGuide(filesDir)
+                    "home", "home-groups", "home-menu" -> DemoHome(
+                        filesDir,
+                        when (screen) { "home-groups" -> Panel.Groups; "home-menu" -> Panel.Menu; else -> Panel.None },
+                    )
                     "player", "player-channels", "player-options" -> DemoPlayer(
                         filesDir,
                         when (screen) { "player-channels" -> Overlay.Channels; "player-options" -> Overlay.Options; else -> Overlay.None },
@@ -93,11 +90,10 @@ private data class Lineup(val categories: List<Category>, val channels: List<Cha
 private sealed interface Screen {
     data object Setup : Screen
     data object Loading : Screen
-    data class Channels(val lineup: Lineup, val category: String? = null, val channel: Int? = null) : Screen
-    /** [list] is what Up/Down moves through: the category (or favourites) the channel was picked from. */
+    /** The guide: the app's home. [panel] opens it with the groups (or menu) showing. */
+    data class Home(val lineup: Lineup, val category: String? = null, val channel: Int? = null, val panel: Panel = Panel.None) : Screen
+    /** [list] is what Up/Down moves through: the group (or favourites) the channel was picked from. */
     data class Playing(val lineup: Lineup, val list: List<Channel>, val channel: Channel, val category: String) : Screen
-    /** Back goes to the channel groups, at the channel selected (the player carries on meanwhile). */
-    data class Guide(val lineup: Lineup, val channel: Int?) : Screen
     data class Settings(val lineup: Lineup) : Screen
     data class Failed(val message: String) : Screen
 }
@@ -128,26 +124,10 @@ private fun App(store: LoginStore) {
     // opens more than one stream (providers often allow only one or two at once).
     val player = remember { tvPlayer(context) }
     DisposableEffect(player) { onDispose { player.release() } }
-    LaunchedEffect(screen) { if (screen !is Screen.Playing && screen !is Screen.Guide) player.stop() }
-    val withFavourites = { lineup: Lineup ->
-        val n = lineup.channels.count { it.id in favourites }
-        if (n == 0) lineup.categories else listOf(Category(FAVOURITES, "Favourites", n)) + lineup.categories
-    }
+    LaunchedEffect(screen) { if (screen !is Screen.Playing && screen !is Screen.Home) player.stop() }
     val toggleFavourite = { ch: Channel ->
         favourites = if (ch.id in favourites) favourites - ch.id else favourites + ch.id
         prefs?.favourites = favourites
-    }
-
-    // Side menu: where each entry goes.
-    val menu = { lineup: Lineup ->
-        { item: MenuItem ->
-            screen = when (item) {
-                MenuItem.LiveTv -> Screen.Channels(lineup)
-                MenuItem.Favourites -> Screen.Channels(lineup, if (lineup.channels.any { it.id in favourites }) FAVOURITES else null)
-                MenuItem.Guide -> Screen.Guide(lineup, null)
-                MenuItem.Settings -> Screen.Settings(lineup)
-            }
-        }
     }
 
     // Home-network search while setting up.
@@ -170,7 +150,7 @@ private fun App(store: LoginStore) {
             // Turning the TV on goes straight back to the channel last watched.
             val last = chans.firstOrNull { it.id == prefs?.lastChannel }
             if (last != null && reload == 0) Screen.Playing(lineup, chans.filter { it.categoryId == last.categoryId }, last, last.categoryId)
-            else Screen.Channels(lineup)
+            else Screen.Home(lineup)
         } catch (e: LoginRefused) {
             store.clear()
             login = null
@@ -216,32 +196,30 @@ private fun App(store: LoginStore) {
         )
         Screen.Loading -> Message("Loading channels…")
         is Screen.Failed -> Message(s.message, action = "Try again") { reload++ }
-        is Screen.Channels -> key(s) {
-            // Back on the home screen goes back to the channel last watched, and never leaves the app (the Home
-            // button does that), so nobody ends up outside TV Tender by accident. The side menu's own Back,
-            // registered inside TvMenu, still closes the menu first.
-            BackHandler {
-                val last = s.lineup.channels.firstOrNull { it.id == prefs?.lastChannel } ?: return@BackHandler
-                screen = Screen.Playing(s.lineup, s.lineup.channels.filter { it.categoryId == last.categoryId }, last, last.categoryId)
-            }
-            TvMenu(if (s.category == FAVOURITES) MenuItem.Favourites else MenuItem.LiveTv, menu(s.lineup)) {
-                ChannelsScreen(
-                    categories = withFavourites(s.lineup),
-                    channels = s.lineup.channels,
-                    favourites = favourites,
-                    guide = nowNext,
-                    onWantGuide = wantNowNext,
-                    startCategory = s.category,
-                    startChannel = s.channel,
-                    onToggleFavourite = toggleFavourite,
-                    onPlay = { ch, list, category -> screen = Screen.Playing(s.lineup, list, ch, category) },
-                    onGuide = { ch -> screen = Screen.Guide(s.lineup, ch?.id ?: s.channel) },
-                )
-            }
+        is Screen.Home -> key(s) {
+            val l = login ?: return
+            val x = remember(l) { Xtream(l) }
+            HomeScreen(
+                categories = s.lineup.categories,
+                channels = s.lineup.channels,
+                // The full guide once it's loaded; until then what's on now and next.
+                programmes = { ch -> fullGuide?.programmes(ch)?.takeIf { it.isNotEmpty() } ?: nowNext(ch)?.let { listOfNotNull(it.now, it.next) }.orEmpty() },
+                onWant = wantNowNext,
+                favourites = favourites,
+                playingId = prefs?.lastChannel,
+                startCategory = s.category,
+                startChannel = s.channel,
+                startPanel = s.panel,
+                player = player,
+                previewUrl = x::streamUrl,
+                onPlay = { ch, list, category -> screen = Screen.Playing(s.lineup, list, ch, category) },
+                onToggleFavourite = toggleFavourite,
+                onSettings = { screen = Screen.Settings(s.lineup) },
+            )
         }
         is Screen.Settings -> {
             val l = login ?: return
-            TvMenu(MenuItem.Settings, menu(s.lineup)) {
+            run {
                 SettingsScreen(
                     tvName = l.name,
                     server = l.server.substringAfter("://").trimEnd('/'),
@@ -252,7 +230,7 @@ private fun App(store: LoginStore) {
                         setupError = null
                         screen = Screen.Setup
                     },
-                    onBack = { screen = Screen.Channels(s.lineup) },
+                    onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
                 )
             }
         }
@@ -266,29 +244,11 @@ private fun App(store: LoginStore) {
                 guide = nowNext,
                 onWantGuide = wantNowNext,
                 onWatching = { prefs?.lastChannel = it.id },
-                onGuide = { ch -> screen = Screen.Guide(s.lineup, ch.id) },
+                onGuide = { ch -> screen = Screen.Home(s.lineup, s.category, ch.id) },
                 isFavourite = { it.id in favourites },
                 onToggleFavourite = toggleFavourite,
-                onChannels = { ch -> screen = Screen.Channels(s.lineup, s.category, ch.id) },
+                onChannels = { ch -> screen = Screen.Home(s.lineup, s.category, ch.id, Panel.Groups) },
                 onSettings = { screen = Screen.Settings(s.lineup) },
-            )
-        }
-        is Screen.Guide -> {
-            val l = login ?: return
-            val x = remember(l) { Xtream(l) }
-            GuideScreen(
-                title = "TV guide",
-                channels = s.lineup.channels,
-                programmes = { fullGuide?.programmes(it).orEmpty() },
-                startChannel = s.channel,
-                player = player,
-                previewUrl = x::streamUrl,
-                loading = fullGuide?.byGuideId == null,
-                onPlay = { ch ->
-                    // Up/Down in the player then moves through the channel's own category.
-                    screen = Screen.Playing(s.lineup, s.lineup.channels.filter { it.categoryId == ch.categoryId }, ch, ch.categoryId)
-                },
-                onBack = { ch -> screen = if (ch == null) Screen.Channels(s.lineup) else Screen.Channels(s.lineup, ch.categoryId, ch.id) },
             )
         }
     }
@@ -297,15 +257,16 @@ private fun App(store: LoginStore) {
 private fun appVersion(context: android.content.Context): String =
     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
 
-/** The guide with made-up programmes, for screenshots; the preview plays files/preview.ts if it's there. */
+/** The home guide with made-up programmes, for screenshots; the preview plays files/preview.ts if it's there. */
 @Composable
-private fun DemoGuide(filesDir: java.io.File) {
+private fun DemoHome(filesDir: java.io.File, panel: Panel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val player = remember { tvPlayer(context) }
     DisposableEffect(player) { onDispose { player.release() } }
-    GuideScreen(
-        "TV guide · Local", Demo.channels.filter { it.categoryId != "fav" },
-        programmes = { app.tvtender.tv.data.DemoGuide.programmes(it) }, startChannel = 2,
+    HomeScreen(
+        Demo.categories, Demo.channels,
+        programmes = { app.tvtender.tv.data.DemoGuide.programmes(it) },
+        playingId = 3, startCategory = "local", startChannel = 3, startPanel = panel,
         // Demo preview: adb push some.ts /data/local/tmp/ then `adb shell run-as app.tvtender.tv cp /data/local/tmp/some.ts files/preview.ts`
         player = player, previewUrl = { "file://$filesDir/preview.ts" },
     )
