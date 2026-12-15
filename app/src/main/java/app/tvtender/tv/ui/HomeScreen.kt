@@ -42,6 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -86,9 +88,11 @@ private enum class MenuEntry(val label: String, val icon: ImageVector) {
 private const val HALF_HOUR = 30 * 60_000L
 private const val WINDOW = 4 * HALF_HOUR // two hours across the screen; no catch-up, so it starts at now
 private val RAIL = 56.dp
-private val ROW = 50.dp
+private val ROW = 44.dp
 private val CHANNEL_COL = 208.dp
-private const val PAGE = 5 // rows on screen
+private const val PAGE = 7 // rows on screen
+private val ELAPSED = Color(0xFF29313A)
+private val ELAPSED_ON_HIGHLIGHT = Color(0xFFC4D1DE)
 
 /**
  * The app's home: the TV guide for one channel group, with the selected channel playing muted top left.
@@ -291,9 +295,9 @@ private fun Top(
     previewUrl: ((Channel) -> String)?,
     playingId: Int?,
 ) {
-    Row(Modifier.fillMaxWidth().height(222.dp).padding(start = 20.dp, top = 22.dp, end = 28.dp, bottom = 20.dp)) {
+    Row(Modifier.fillMaxWidth().height(194.dp).padding(start = 20.dp, top = 18.dp, end = 28.dp, bottom = 14.dp)) {
         val shape = RoundedCornerShape(3.dp)
-        Box(Modifier.size(width = 320.dp, height = 180.dp).clip(shape).background(Color.Black).border(1.dp, Palette.border, shape)) {
+        Box(Modifier.size(width = 288.dp, height = 162.dp).clip(shape).background(Color.Black).border(1.dp, Palette.border, shape)) {
             if (player != null && previewUrl != null) ChannelPreview(player, channel?.let(previewUrl), Modifier.fillMaxSize())
         }
         Spacer(Modifier.width(24.dp))
@@ -307,12 +311,12 @@ private fun Top(
                     Text(channel.name, fontSize = 15.sp, color = if (channel.id == playingId) Palette.accent else Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 selected?.title ?: channel?.name.orEmpty(),
-                fontSize = 26.sp, fontWeight = FontWeight.Normal, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontSize = 24.sp, fontWeight = FontWeight.Normal, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(2.dp))
             if (selected != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${timeFormat.format(Date(selected.startMs))} – ${timeFormat.format(Date(selected.endMs))}", fontSize = 14.sp, color = Palette.muted)
@@ -330,7 +334,7 @@ private fun Top(
             } else {
                 Text(if (channel == null) "" else "No guide for this channel", fontSize = 14.sp, color = Palette.muted)
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             Text(selected?.description.orEmpty(), fontSize = 14.sp, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
             Spacer(Modifier.weight(1f))
             val next = rowProgs.firstOrNull { it.startMs >= (selected?.endMs ?: Long.MAX_VALUE) }
@@ -385,10 +389,7 @@ private fun GuideGrid(
     BoxWithConstraints(Modifier.fillMaxSize().padding(start = 20.dp, end = 28.dp)) {
         val gridWidth = maxWidth - CHANNEL_COL
         val x = { t: Long -> gridWidth * ((t - window).toFloat() / WINDOW) }
-        val nowX = CHANNEL_COL + x(now)
         val showNow = now in window..(window + WINDOW)
-        // The now line runs behind the cells (they're a little see-through).
-        if (showNow) Box(Modifier.offset(x = nowX).padding(top = 30.dp).width(1.dp).fillMaxHeight().background(Palette.accent.copy(alpha = 0.7f)))
         Column {
             Row(Modifier.height(30.dp).fillMaxWidth()) {
                 Row(Modifier.width(CHANNEL_COL).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
@@ -402,17 +403,18 @@ private fun GuideGrid(
                         Box(Modifier.offset(x = x(t)).width(1.dp).height(8.dp).align(Alignment.BottomStart).background(Palette.border))
                         Text(timeFormat.format(Date(t)), fontSize = 12.sp, color = Palette.muted, modifier = Modifier.offset(x = x(t) + 6.dp).align(Alignment.CenterStart))
                     }
-                    if (showNow) Box(Modifier.offset(x = x(now) - 3.dp, y = 3.dp).size(6.dp).align(Alignment.BottomStart).clip(CircleShape).background(Palette.accent))
+                    if (showNow) Box(Modifier.offset(x = x(now) - 4.dp, y = 4.dp).size(8.dp).align(Alignment.BottomStart).clip(CircleShape).background(Palette.accent))
                 }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
             if (channels.isEmpty()) {
                 Text(empty, fontSize = 16.sp, color = Palette.muted, modifier = Modifier.padding(top = 24.dp))
             }
-            LazyColumn(state = list, userScrollEnabled = false) {
+            // Exactly PAGE rows: no half row peeking in at the bottom.
+            LazyColumn(Modifier.height(ROW * PAGE), state = list, userScrollEnabled = false) {
                 itemsIndexed(channels, key = { _, c -> c.id }) { i, ch ->
                     LaunchedEffect(ch.id) { onWant(ch) }
-                    GuideRow(ch, programmes(ch), i == row, at, now, window, gridWidth, x, isFav(ch), ch.id == playingId, timeFormat)
+                    GuideRow(ch, programmes(ch), i == row, at, now, window, gridWidth, x, isFav(ch), ch.id == playingId)
                 }
             }
         }
@@ -431,7 +433,6 @@ private fun GuideRow(
     x: (Long) -> Dp,
     favourite: Boolean,
     playing: Boolean,
-    timeFormat: java.text.DateFormat,
 ) {
     Column {
         Row(Modifier.height(ROW - 1.dp)) {
@@ -454,7 +455,7 @@ private fun GuideRow(
                 val shape = RoundedCornerShape(2.dp)
                 if (shown.isEmpty()) {
                     Box(
-                        Modifier.fillMaxSize().padding(vertical = 4.dp, horizontal = 2.dp).clip(shape)
+                        Modifier.fillMaxSize().padding(vertical = 3.dp, horizontal = 2.dp).clip(shape)
                             .background(if (isRow) Palette.highlight else Palette.cell).padding(horizontal = 12.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
@@ -467,8 +468,15 @@ private fun GuideRow(
                     val focused = isRow && p.startMs <= at && p.endMs > at
                     val airing = p.startMs <= now && p.endMs > now
                     Column(
-                        Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp).clip(shape)
+                        Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 3.dp, horizontal = 2.dp).clip(shape)
                             .background(when { focused -> Palette.highlight; airing -> Palette.cellOn; else -> Palette.cell })
+                            .then(
+                                // The part already shown, filled in up to now: lines up down the rows as the time now.
+                                if (airing) Modifier.drawBehind {
+                                    val w = (x(now) - left - 2.dp).toPx().coerceIn(0f, size.width)
+                                    drawRect(if (focused) ELAPSED_ON_HIGHLIGHT else ELAPSED, size = Size(w, size.height))
+                                } else Modifier,
+                            )
                             .padding(horizontal = 10.dp),
                         verticalArrangement = Arrangement.Center,
                     ) {
@@ -476,9 +484,6 @@ private fun GuideRow(
                         Text(
                             cont + p.title, fontSize = 15.sp, color = if (focused) Palette.onHighlight else Palette.text,
                             fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        if (width > 90.dp) Text(
-                            timeFormat.format(Date(p.startMs)), fontSize = 11.sp, color = if (focused) Palette.onHighlightMuted else Palette.dim, maxLines = 1,
                         )
                     }
                 }

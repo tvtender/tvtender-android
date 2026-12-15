@@ -266,7 +266,7 @@ private fun DemoHome(filesDir: java.io.File, panel: Panel) {
     HomeScreen(
         Demo.categories, Demo.channels,
         programmes = { app.tvtender.tv.data.DemoGuide.programmes(it) },
-        playingId = 3, startCategory = "local", startChannel = 3, startPanel = panel,
+        playingId = 3, startCategory = "all", startChannel = 3, startPanel = panel,
         // Demo preview: adb push some.ts /data/local/tmp/ then `adb shell run-as app.tvtender.tv cp /data/local/tmp/some.ts files/preview.ts`
         player = player, previewUrl = { "file://$filesDir/preview.ts" },
     )
