@@ -3,6 +3,7 @@ package app.tvtender.tv.ui
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -91,6 +92,8 @@ private const val HALF_HOUR = 30 * 60_000L
 private const val WINDOW = 4 * HALF_HOUR // two hours across the screen; no catch-up, so it starts at now
 private val RAIL = 56.dp
 private val GROUPS = 260.dp
+private val MENU = 260.dp
+private val RAIL_TOP = 100.dp // where the rail's first icon starts; the menu card's items line up with it
 private val ROW = 44.dp
 private val CHANNEL_COL = 208.dp
 private const val PAGE = 7 // rows on screen
@@ -281,11 +284,12 @@ fun HomeScreen(
             Rail(active)
             GroupsPanel(groups, groupPick, group, focused = panel == Panel.Groups)
         }
-        // The menu: a card over everything, dimmed.
-        if (panel == Panel.Menu) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)))
-            MenuCard(menuPick, active)
-        }
+        // The menu: the icon rail widens into a card (its icons stay where they were), over everything dimmed.
+        val menuOpen = panel == Panel.Menu
+        val dim by animateFloatAsState(if (menuOpen) 0.6f else 0f, tween(180), label = "dim")
+        val menuWidth by animateDpAsState(if (menuOpen) MENU else RAIL, tween(180), label = "menu")
+        if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
+        if (menuOpen || menuWidth > RAIL) MenuCard(menuPick, active, menuWidth)
     }
 }
 
@@ -523,7 +527,7 @@ private fun Rail(active: MenuEntry) {
         Modifier.width(RAIL).fillMaxHeight().background(Palette.bg),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(64.dp))
+        Spacer(Modifier.height(RAIL_TOP))
         MenuEntry.entries.forEach { e ->
             Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
                 if (e == active) Box(Modifier.align(Alignment.CenterStart).width(2.dp).height(24.dp).background(Palette.accent))
@@ -568,30 +572,31 @@ private fun GroupsPanel(groups: List<Category>, pick: Int, current: String, focu
 }
 
 @Composable
-private fun MenuCard(pick: Int, active: MenuEntry) {
+private fun MenuCard(pick: Int, active: MenuEntry, width: Dp) {
     val shape = RoundedCornerShape(6.dp)
+    // Icons sit at the rail's own positions: 4 + 6 + 7 = 17dp in (centred like the rail's), first item at RAIL_TOP.
     Column(
-        Modifier.padding(start = 16.dp, top = 60.dp).width(260.dp).clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape)
+        Modifier.offset(x = 4.dp, y = RAIL_TOP - 58.dp).width(width - 8.dp).clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape)
             .padding(vertical = 20.dp),
     ) {
-        Image(painterResource(R.drawable.logo), contentDescription = "TV Tender", modifier = Modifier.padding(start = 20.dp).height(24.dp))
-        Spacer(Modifier.height(18.dp))
+        Image(painterResource(R.drawable.logo), contentDescription = "TV Tender", modifier = Modifier.padding(start = 14.dp).height(24.dp))
+        Spacer(Modifier.height(14.dp))
         MenuEntry.entries.forEachIndexed { i, e ->
             val on = i == pick
             Row(
-                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp).clip(RoundedCornerShape(2.dp))
-                    .background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 12.dp),
+                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(2.dp))
+                    .background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    e.icon, contentDescription = null, modifier = Modifier.size(20.dp),
+                    e.icon, contentDescription = null, modifier = Modifier.size(22.dp),
                     tint = when { on -> Palette.onHighlight; e == MenuEntry.Favourites -> Palette.amber; e == active -> Palette.text; else -> Palette.muted },
                 )
-                Spacer(Modifier.width(14.dp))
-                Text(e.label, fontSize = 16.sp, color = when { on -> Palette.onHighlight; e == active -> Palette.text; else -> Palette.muted })
+                Spacer(Modifier.width(16.dp))
+                Text(e.label, fontSize = 16.sp, maxLines = 1, softWrap = false, color = when { on -> Palette.onHighlight; e == active -> Palette.text; else -> Palette.muted })
             }
         }
         Spacer(Modifier.height(14.dp))
-        Text("Back again to close TV Tender", fontSize = 12.sp, color = Palette.dim, modifier = Modifier.padding(horizontal = 22.dp))
+        Text("Back again to close TV Tender", fontSize = 12.sp, maxLines = 1, softWrap = false, color = Palette.dim, modifier = Modifier.padding(horizontal = 14.dp))
     }
 }
