@@ -3,6 +3,8 @@ package app.tvtender.tv.ui
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
@@ -59,9 +60,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.tv.material3.Icon
-import androidx.tv.material3.ListItem
-import androidx.tv.material3.ListItemDefaults
-import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import app.tvtender.tv.data.Channel
 import app.tvtender.tv.data.NowNext
@@ -190,20 +188,7 @@ fun PlayerScreen(
             LoadingOverlay(playback.loading, Modifier.fillMaxSize())
         }
         if ((banner >= 0 || error != null) && overlay == Overlay.None) {
-            Column(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(48.dp)
-                    .background(Palette.panel.copy(alpha = 0.92f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-            ) {
-                Text("${channel.number}  ${channel.name}", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Palette.text)
-                guide(channel)?.let { g ->
-                    g.now?.let { Text("Now  ${it.start}–${it.end}  ${it.title}", fontSize = 17.sp, color = Palette.text) }
-                    g.next?.let { Text("Next  ${it.start}  ${it.title}", fontSize = 15.sp, color = Palette.muted) }
-                }
-                error?.let { Text(it, fontSize = 16.sp, color = Palette.amber) }
-            }
+            Banner(channel, guide(channel), error, Modifier.align(Alignment.BottomStart))
         }
         when (overlay) {
             Overlay.Channels -> ChannelOverlay(channels, pick, index, guide, onWantGuide)
@@ -220,6 +205,52 @@ fun PlayerScreen(
     }
 }
 
+/**
+ * Channel name and what's on, along the bottom of the video over a dark fade: shown for a few seconds on a
+ * channel change or OK, and for as long as there's a problem ([error], in amber).
+ */
+@Composable
+private fun Banner(channel: Channel, guide: NowNext?, error: String?, modifier: Modifier) {
+    val now by produceState(System.currentTimeMillis()) { while (true) { delay(15_000); value = System.currentTimeMillis() } }
+    Box(
+        modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+            .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 36.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ChannelLogo(channel, Modifier.size(width = 72.dp, height = 44.dp))
+            Spacer(Modifier.width(20.dp))
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${channel.number}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                    Spacer(Modifier.width(10.dp))
+                    Text(channel.name, fontSize = 16.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val p = guide?.now
+                Text(p?.title ?: channel.name, fontSize = 26.sp, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (p != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${p.start} – ${p.end}", fontSize = 14.sp, color = Palette.muted)
+                    Spacer(Modifier.width(12.dp))
+                    Box(Modifier.size(width = 120.dp, height = 2.dp).background(Palette.border)) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(p.progressAt(now)).background(Palette.accent))
+                    }
+                    if (p.endMs > now) {
+                        Spacer(Modifier.width(12.dp))
+                        Text("${((p.endMs - now) / 60_000).coerceAtLeast(1)} min left", fontSize = 14.sp, color = Palette.muted)
+                    }
+                    guide.next?.let {
+                        Spacer(Modifier.width(28.dp))
+                        Text("NEXT", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.dim, letterSpacing = 1.sp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("${it.start}  ${it.title}", fontSize = 14.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                error?.let { Spacer(Modifier.height(6.dp)); Text(it, fontSize = 16.sp, color = Palette.amber) }
+            }
+        }
+    }
+}
+
 /** Channel list down the left of the video; [pick] is the selection, [playing] the channel on screen. */
 @Composable
 private fun ChannelOverlay(channels: List<Channel>, pick: Int, playing: Int, guide: (Channel) -> NowNext?, onWant: (Channel) -> Unit) {
@@ -228,43 +259,50 @@ private fun ChannelOverlay(channels: List<Channel>, pick: Int, playing: Int, gui
     Row(Modifier.fillMaxSize()) {
         Column(
             Modifier
-                .width(520.dp)
+                .width(440.dp)
                 .fillMaxHeight()
-                .background(Palette.bg)
-                .padding(start = 32.dp, end = 20.dp, top = 28.dp, bottom = 20.dp),
+                .background(Palette.bg.copy(alpha = 0.96f))
+                .padding(start = 20.dp, end = 12.dp, top = 28.dp, bottom = 16.dp),
         ) {
-            Text("Channels", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Palette.text)
-            Text("OK to watch  ·  Back to close", fontSize = 14.sp, color = Palette.muted)
-            Spacer(Modifier.height(14.dp))
-            LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("CHANNELS · ${channels.size}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp)
+                Spacer(Modifier.width(12.dp))
+                Text("OK to watch · Back to close", fontSize = 12.sp, color = Palette.dim)
+            }
+            Spacer(Modifier.height(12.dp))
+            LazyColumn(state = list) {
                 itemsIndexed(channels, key = { _, c -> c.id }) { i, c ->
                     LaunchedEffect(c.id) { onWant(c) }
                     val sel = i == pick
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .height(60.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (sel) Palette.accent else Color.Transparent)
-                            .padding(horizontal = 14.dp),
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (sel) Palette.highlight else Color.Transparent)
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("${c.number}", fontSize = 17.sp, color = if (sel) Palette.text else Palette.muted, modifier = Modifier.width(52.dp))
+                        Text("${c.number}", fontSize = 14.sp, color = if (sel) Palette.onHighlightMuted else Palette.dim, maxLines = 1, modifier = Modifier.width(40.dp))
+                        ChannelLogo(c, Modifier.size(width = 40.dp, height = 24.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(c.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                c.name, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = when { sel -> Palette.onHighlight; i == playing -> Palette.accent; else -> Palette.text },
+                            )
                             val now = guide(c)?.now?.title
-                            if (now != null) Text(now, fontSize = 14.sp, color = if (sel) Palette.text else Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (now != null) Text(now, fontSize = 13.sp, color = if (sel) Palette.onHighlightMuted else Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (i == playing) Icon(Icons.Filled.PlayArrow, contentDescription = "Playing", tint = if (sel) Palette.text else Palette.accent, modifier = Modifier.size(22.dp))
                     }
                 }
             }
         }
-        Box(Modifier.width(120.dp).fillMaxHeight().background(Brush.horizontalGradient(listOf(Palette.bg, Color.Transparent))))
+        Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
     }
 }
 
-/** Menu key: a few things to do with the channel on screen. */
+/** Menu key: a few things to do with the channel on screen, on a card like the home screen's menu. */
 @Composable
 private fun OptionsOverlay(
     channel: Channel,
@@ -277,25 +315,30 @@ private fun OptionsOverlay(
     val first = remember { FocusRequester() }
     // The first item may not be placed yet on the first frame: try for a moment.
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos { }; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)), contentAlignment = Alignment.BottomStart) {
+        val shape = RoundedCornerShape(6.dp)
         Column(
             Modifier
-                .padding(48.dp)
-                .width(420.dp)
-                .background(Palette.panel, RoundedCornerShape(12.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(start = 32.dp, bottom = 32.dp)
+                .width(320.dp)
+                .clip(shape)
+                .background(Palette.panel)
+                .border(1.dp, Palette.border, shape)
+                .padding(vertical = 16.dp, horizontal = 6.dp),
         ) {
-            Text(
-                "${channel.number}  ${channel.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.text,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp),
-            )
+            Row(Modifier.padding(start = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                ChannelLogo(channel, Modifier.size(width = 34.dp, height = 20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("${channel.number}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Spacer(Modifier.width(8.dp))
+                Text(channel.name, fontSize = 15.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             Option(
                 if (favourite) "Remove from favourites" else "Add to favourites",
                 if (favourite) Icons.Filled.Star else Icons.Outlined.StarOutline, Palette.amber, Modifier.focusRequester(first), onFavourite,
             )
             Option("TV guide", Icons.Filled.EventNote, onClick = onGuide)
-            Option("Channel list", Icons.Filled.List, onClick = onChannels)
+            Option("Channel groups", Icons.Filled.List, onClick = onChannels)
             Option("Settings", Icons.Filled.Settings, onClick = onSettings)
         }
     }
@@ -303,17 +346,9 @@ private fun OptionsOverlay(
 
 @Composable
 private fun Option(label: String, icon: ImageVector, tint: Color? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    ListItem(
-        selected = false,
-        onClick = onClick,
-        modifier = modifier,
-        leadingContent = { Icon(icon, contentDescription = null, tint = tint ?: LocalContentColor.current, modifier = Modifier.size(22.dp)) },
-        headlineContent = { Text(label, fontSize = 17.sp) },
-        colors = ListItemDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = Palette.text,
-            focusedContainerColor = Palette.accent,
-            focusedContentColor = Palette.text,
-        ),
-    )
+    TvRow(onClick, modifier.fillMaxWidth()) { focused ->
+        Icon(icon, contentDescription = null, tint = if (focused) Palette.onHighlight else tint ?: Palette.muted, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(label, fontSize = 16.sp, color = onFocus(focused))
+    }
 }

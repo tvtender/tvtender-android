@@ -320,7 +320,7 @@ private fun Top(
         Column(Modifier.weight(1f).fillMaxHeight()) {
             if (channel != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Logo(channel, Modifier.size(width = 34.dp, height = 20.dp))
+                    ChannelLogo(channel, Modifier.size(width = 34.dp, height = 20.dp))
                     Spacer(Modifier.width(10.dp))
                     Text("${channel.number}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                     Spacer(Modifier.width(8.dp))
@@ -375,14 +375,6 @@ private fun minutes(ms: Long): String {
     return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
 }
 
-@Composable
-private fun Logo(ch: Channel, modifier: Modifier) {
-    val shape = RoundedCornerShape(2.dp)
-    Box(modifier.clip(shape).border(1.dp, Palette.border, shape).padding(2.dp), contentAlignment = Alignment.Center) {
-        if (ch.logo != null) AsyncImage(ch.logo, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-        else Text(ch.name.take(3).uppercase(), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Palette.muted, maxLines = 1)
-    }
-}
 
 // ---------- The guide grid ----------
 
@@ -459,7 +451,7 @@ private fun GuideRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("${ch.number}", fontSize = 14.sp, color = Palette.dim, maxLines = 1, modifier = Modifier.width(36.dp))
-                Logo(ch, Modifier.size(width = 40.dp, height = 24.dp))
+                ChannelLogo(ch, Modifier.size(width = 40.dp, height = 24.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
                     ch.name, fontSize = 16.sp, color = if (playing) Palette.accent else Palette.text,

@@ -20,9 +20,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import app.tvtender.tv.data.Category
 import app.tvtender.tv.data.Channel
@@ -44,6 +44,7 @@ import app.tvtender.tv.ui.Palette
 import app.tvtender.tv.ui.SettingsScreen
 import app.tvtender.tv.ui.PlayerScreen
 import app.tvtender.tv.ui.SetupScreen
+import app.tvtender.tv.ui.TvButton
 import app.tvtender.tv.ui.TvTenderTheme
 import app.tvtender.tv.ui.tvPlayer
 import kotlinx.coroutines.launch
@@ -69,6 +70,10 @@ class MainActivity : ComponentActivity() {
                     )
                     // A stream address that never answers: the player stays loading.
                     "player-loading" -> DemoPlayer(filesDir, Overlay.None, stuck = true)
+                    "failed" -> Message(
+                        "Couldn't load the channels from http://tv.example.com. Check the TV's internet connection.",
+                        action = "Try again", second = "Set up this TV again",
+                    )
                     "setup-found" -> SetupScreen(scanning = false, found = listOf(FoundServer("192.168.1.10:3100", "0.8.2")))
                     "setup-typed" -> SetupScreen(scanning = false, found = emptyList(), initialAddress = "tv.example.com", initialCode = "K7QF2M9", focusCode = true)
                     "setup-error" -> SetupScreen(
@@ -195,7 +200,13 @@ private fun App(store: LoginStore) {
             },
         )
         Screen.Loading -> Message("Loading channels…")
-        is Screen.Failed -> Message(s.message, action = "Try again") { reload++ }
+        // The saved server may be gone for good (moved, renamed): setting up again is offered next to trying again.
+        is Screen.Failed -> Message(s.message, action = "Try again", onAction = { reload++ }, second = "Set up this TV again") {
+            store.clear()
+            login = null
+            setupError = null
+            screen = Screen.Setup
+        }
         is Screen.Home -> key(s) {
             val l = login ?: return
             val x = remember(l) { Xtream(l) }
@@ -289,11 +300,16 @@ private fun DemoPlayer(filesDir: java.io.File, overlay: Overlay, stuck: Boolean 
 }
 
 @Composable
-private fun Message(text: String, action: String? = null, onAction: () -> Unit = {}) {
+private fun Message(text: String, action: String? = null, onAction: () -> Unit = {}, second: String? = null, onSecond: () -> Unit = {}) {
+    val first = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(action) { if (action != null) runCatching { first.requestFocus() } }
     Box(Modifier.fillMaxSize().background(Palette.bg), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text(text, fontSize = 20.sp, color = Palette.text)
-            if (action != null) Row { Button(onClick = onAction) { Text(action) } }
+            if (action != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TvButton(action, onAction, androidx.compose.ui.Modifier.focusRequester(first))
+                if (second != null) TvButton(second, onSecond)
+            }
         }
     }
 }
