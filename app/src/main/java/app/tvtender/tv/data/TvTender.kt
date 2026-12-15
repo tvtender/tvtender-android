@@ -38,7 +38,7 @@ class LoginStore(context: Context) {
 internal val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
 /** Sent with every request, so TV Tender's People page shows the app on this TV. */
-val USER_AGENT = "TVTender-TV/0.1 (Linux; Android ${android.os.Build.VERSION.RELEASE}; ${android.os.Build.MODEL})"
+val USER_AGENT = "TVTender-TV/${app.tvtender.tv.BuildConfig.VERSION_NAME} (Linux; Android ${android.os.Build.VERSION.RELEASE}; ${android.os.Build.MODEL})"
 
 internal val http: OkHttpClient = OkHttpClient.Builder()
     .addInterceptor { it.proceed(it.request().newBuilder().header("User-Agent", USER_AGENT).build()) }

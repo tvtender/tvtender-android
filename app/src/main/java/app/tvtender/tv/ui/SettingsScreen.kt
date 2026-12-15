@@ -24,7 +24,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.tv.material3.Text
+import app.tvtender.tv.data.Updates
+import kotlinx.coroutines.launch
 
 /**
  * What this TV is connected to, and a way to start setup again (with a confirmation step, since it
@@ -38,10 +45,13 @@ fun SettingsScreen(
     onSetUpAgain: () -> Unit = {},
     onBack: () -> Unit = {},
     confirming: Boolean = false,
+    update: Updates.Available? = null,
 ) {
     var confirm by remember { mutableStateOf(confirming) }
     val first = remember { FocusRequester() }
-    LaunchedEffect(confirm) { runCatching { first.requestFocus() } }
+    val updateFocus = remember { FocusRequester() }
+    // An update waiting gets focus first: it's usually why someone opened Settings.
+    LaunchedEffect(confirm) { runCatching { if (update != null && !confirm) updateFocus.requestFocus() else first.requestFocus() } }
     BackHandler { if (confirm) confirm = false else onBack() }
 
     Column(Modifier.fillMaxSize().background(Palette.bg).padding(horizontal = 56.dp, vertical = 40.dp)) {
@@ -53,6 +63,10 @@ fun SettingsScreen(
             Row_("Name", tvName)
             Row_("Server", server)
             Row_("App version", version)
+        }
+        if (update != null) {
+            Spacer(Modifier.height(24.dp))
+            UpdateSection(update, updateFocus)
         }
         Spacer(Modifier.height(28.dp))
         if (!confirm) {
@@ -81,4 +95,64 @@ private fun Row_(label: String, value: String) {
         }
         androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
     }
+}
+
+/** What happens to an update offered in Settings, step by step. */
+private sealed interface UpdateStep {
+    data object Offered : UpdateStep
+    data object NeedsPermission : UpdateStep
+    data class Downloading(val done: Float) : UpdateStep
+    data object Installing : UpdateStep
+    data class Problem(val message: String) : UpdateStep
+}
+
+/**
+ * "Version X is available": downloads it and hands it to Android, which asks to confirm. The first time, Android
+ * also wants TV Tender allowed to install apps: the button then opens that setting, and coming back carries on.
+ */
+@Composable
+private fun UpdateSection(update: Updates.Available, focus: FocusRequester) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var step by remember { mutableStateOf<UpdateStep>(UpdateStep.Offered) }
+    val problem by Updates.installProblem.collectAsState()
+    LaunchedEffect(problem) { problem?.let { step = UpdateStep.Problem(it); Updates.installProblem.value = null } }
+    fun start() {
+        if (!Updates.mayInstall(context)) { step = UpdateStep.NeedsPermission; return }
+        scope.launch {
+            step = UpdateStep.Downloading(0f)
+            step = try {
+                val apk = Updates.download(context, update.apkUrl) { step = UpdateStep.Downloading(it) }
+                Updates.install(context, apk)
+                UpdateStep.Installing
+            } catch (e: Exception) {
+                UpdateStep.Problem("The update couldn't be downloaded. Check the TV's internet connection and try again.")
+            }
+        }
+    }
+    // Back from Android's "install apps" setting: carry on if it was allowed.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (step == UpdateStep.NeedsPermission && Updates.mayInstall(context)) start() }
+
+    Text("Version ${update.version} is available", fontSize = 18.sp, color = Palette.text)
+    Spacer(Modifier.height(4.dp))
+    Text(
+        when (val s = step) {
+            UpdateStep.Offered -> "You're on ${app.tvtender.tv.BuildConfig.VERSION_NAME}. Installing takes a minute; the TV asks you to confirm."
+            UpdateStep.NeedsPermission -> "First, allow TV Tender to install apps: in the screen that opens, find TV Tender, switch it on, then press Back."
+            is UpdateStep.Downloading -> "Downloading… ${(s.done * 100).toInt()}%"
+            UpdateStep.Installing -> "Installing. Choose Update on the screen that opens. TV Tender closes while it updates; open it again afterwards."
+            is UpdateStep.Problem -> s.message
+        },
+        fontSize = 14.sp, color = if (step is UpdateStep.Problem) Palette.amber else Palette.muted,
+    )
+    Spacer(Modifier.height(14.dp))
+    // One button that changes its label, so focus never jumps to "Set up this TV again" below.
+    val button: Pair<String, () -> Unit> = when (step) {
+        UpdateStep.NeedsPermission -> "Open the setting" to { Updates.openInstallSetting(context) }
+        is UpdateStep.Downloading -> "Downloading…" to {}
+        UpdateStep.Installing -> "Installing…" to {}
+        is UpdateStep.Problem -> "Try again" to ::start
+        UpdateStep.Offered -> "Install update" to ::start
+    }
+    TvButton(button.first, button.second, Modifier.focusRequester(focus))
 }

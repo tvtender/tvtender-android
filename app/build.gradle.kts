@@ -1,9 +1,34 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+// Version from gradle.properties (or -PtvtenderVersion=…): "1.2.3" or "1.2.3-rc.4". versionCode must grow with
+// every release Android installs over the last: major, minor and patch get 3 digits each below, and a final
+// release ranks above its rcs (rc.N adds N, a final adds 99).
+val appVersion = (findProperty("tvtenderVersion") as String?) ?: "0.1.0"
+val appVersionCode = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$""").matchEntire(appVersion)?.destructured
+    ?.let { (major, minor, patch, rc) -> ((major.toInt() * 1000 + minor.toInt()) * 1000 + patch.toInt()) * 100 + (rc.toIntOrNull() ?: 99) }
+    ?: error("tvtenderVersion must look like 1.2.3 or 1.2.3-rc.4, not $appVersion")
+
+// The release signing key never lives in this repo. Looked for, in order:
+// - environment variables (GitHub Actions secrets): TVT_KEYSTORE_FILE, TVT_KEYSTORE_PASSWORD, TVT_KEY_ALIAS, TVT_KEY_PASSWORD;
+// - a keystore.properties file: -PtvtenderKeys=<path>, else ~/.tvtender/keystore.properties.
+// Without either, release builds come out unsigned.
+val signing: Map<String, String>? = System.getenv("TVT_KEYSTORE_FILE")?.let {
+    mapOf(
+        "storeFile" to it,
+        "storePassword" to System.getenv("TVT_KEYSTORE_PASSWORD").orEmpty(),
+        "keyAlias" to (System.getenv("TVT_KEY_ALIAS") ?: "tvtender"),
+        "keyPassword" to System.getenv("TVT_KEY_PASSWORD").orEmpty(),
+    )
+} ?: file((findProperty("tvtenderKeys") as String?) ?: "${System.getProperty("user.home")}/.tvtender/keystore.properties")
+    .takeIf { it.exists() }
+    ?.let { f -> Properties().apply { f.inputStream().use(::load) }.let { p -> p.stringPropertyNames().associateWith { p.getProperty(it) } } }
 
 android {
     namespace = "app.tvtender.tv"
@@ -13,14 +38,29 @@ android {
         applicationId = "app.tvtender.tv"
         minSdk = 24 // Android 7: covers older TV boxes and every Fire TV stick still in use
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersion
+        // Where the app looks for a newer version: the latest release of the public app repo. -PupdateUrl=… for a test server.
+        buildConfigField(
+            "String", "UPDATE_URL",
+            "\"" + ((findProperty("updateUrl") as String?) ?: "https://api.github.com/repos/tvtender/tvtender-android/releases/latest") + "\"",
+        )
+    }
+
+    signingConfigs {
+        if (signing != null) create("release") {
+            storeFile = file(signing.getValue("storeFile"))
+            storePassword = signing.getValue("storePassword")
+            keyAlias = signing.getValue("keyAlias")
+            keyPassword = signing.getValue("keyPassword")
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (signing != null) signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
@@ -28,7 +68,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 
 dependencies {

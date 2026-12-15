@@ -126,6 +126,8 @@ fun HomeScreen(
     onPlay: (channel: Channel, list: List<Channel>, category: String) -> Unit = { _, _, _ -> },
     onToggleFavourite: (Channel) -> Unit = {},
     onSettings: () -> Unit = {},
+    /** A newer app is out: Settings gets an amber dot in the rail and menu. */
+    updateAvailable: Boolean = false,
 ) {
     val context = LocalContext.current
     val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
@@ -281,7 +283,7 @@ fun HomeScreen(
         }
         val active = if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv
         if (shift > 0.dp) Row(Modifier.fillMaxHeight().offset(x = shift - RAIL - GROUPS).background(Palette.bg)) {
-            Rail(active)
+            Rail(active, updateAvailable)
             GroupsPanel(groups, groupPick, group, focused = panel == Panel.Groups)
         }
         // The menu: the icon rail widens into a card (its icons stay where they were), over everything dimmed.
@@ -289,7 +291,7 @@ fun HomeScreen(
         val dim by animateFloatAsState(if (menuOpen) 0.6f else 0f, tween(180), label = "dim")
         val menuWidth by animateDpAsState(if (menuOpen) MENU else RAIL, tween(180), label = "menu")
         if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
-        if (menuOpen || menuWidth > RAIL) MenuCard(menuPick, active, menuWidth)
+        if (menuOpen || menuWidth > RAIL) MenuCard(menuPick, active, menuWidth, updateAvailable)
     }
 }
 
@@ -514,7 +516,7 @@ private fun GuideRow(
 // ---------- Rail, groups, menu ----------
 
 @Composable
-private fun Rail(active: MenuEntry) {
+private fun Rail(active: MenuEntry, updateAvailable: Boolean) {
     Column(
         Modifier.width(RAIL).fillMaxHeight().background(Palette.bg),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -524,6 +526,7 @@ private fun Rail(active: MenuEntry) {
             Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
                 if (e == active) Box(Modifier.align(Alignment.CenterStart).width(2.dp).height(24.dp).background(Palette.accent))
                 Icon(e.icon, contentDescription = e.label, tint = if (e == active) Palette.text else Palette.dim, modifier = Modifier.size(22.dp))
+                if (e == MenuEntry.Settings && updateAvailable) UpdateDot(Modifier.align(Alignment.Center).offset(x = 10.dp, y = (-10).dp))
             }
         }
     }
@@ -564,7 +567,7 @@ private fun GroupsPanel(groups: List<Category>, pick: Int, current: String, focu
 }
 
 @Composable
-private fun MenuCard(pick: Int, active: MenuEntry, width: Dp) {
+private fun MenuCard(pick: Int, active: MenuEntry, width: Dp, updateAvailable: Boolean) {
     val shape = RoundedCornerShape(6.dp)
     // Icons sit at the rail's own positions: 4 + 6 + 7 = 17dp in (centred like the rail's), first item at RAIL_TOP.
     Column(
@@ -586,9 +589,18 @@ private fun MenuCard(pick: Int, active: MenuEntry, width: Dp) {
                 )
                 Spacer(Modifier.width(16.dp))
                 Text(e.label, fontSize = 16.sp, maxLines = 1, softWrap = false, color = when { on -> Palette.onHighlight; e == active -> Palette.text; else -> Palette.muted })
+                if (e == MenuEntry.Settings && updateAvailable) {
+                    Spacer(Modifier.weight(1f))
+                    Text("Update", fontSize = 13.sp, maxLines = 1, softWrap = false, color = if (on) Palette.onHighlightMuted else Palette.amber)
+                }
             }
         }
         Spacer(Modifier.height(14.dp))
         Text("Back again to close TV Tender", fontSize = 12.sp, maxLines = 1, softWrap = false, color = Palette.dim, modifier = Modifier.padding(horizontal = 14.dp))
     }
+}
+
+@Composable
+private fun UpdateDot(modifier: Modifier) {
+    Box(modifier.size(7.dp).clip(CircleShape).background(Palette.amber))
 }

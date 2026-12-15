@@ -30,6 +30,7 @@ import app.tvtender.tv.data.Demo
 import app.tvtender.tv.data.Discovery
 import app.tvtender.tv.data.GuideCache
 import app.tvtender.tv.data.TvPrefs
+import app.tvtender.tv.data.Updates
 import app.tvtender.tv.data.FoundServer
 import app.tvtender.tv.data.FullGuide
 import app.tvtender.tv.data.LoginRefused
@@ -58,8 +59,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             TvTenderTheme {
                 when (screen) {
-                    "settings", "settings-confirm" ->
-                        SettingsScreen("Living room", "tv.example.com", appVersion(this), confirming = screen == "settings-confirm")
+                    "settings", "settings-confirm", "settings-update" ->
+                        SettingsScreen(
+                            "Living room", "tv.example.com", appVersion(this), confirming = screen == "settings-confirm",
+                            update = if (screen == "settings-update") Updates.Available("0.2.0", "", "") else null,
+                        )
                     "home", "home-groups", "home-menu" -> DemoHome(
                         filesDir,
                         when (screen) { "home-groups" -> Panel.Groups; "home-menu" -> Panel.Menu; else -> Panel.None },
@@ -129,6 +133,9 @@ private fun App(store: LoginStore) {
     // opens more than one stream (providers often allow only one or two at once).
     val player = remember { tvPlayer(context) }
     DisposableEffect(player) { onDispose { player.release() } }
+    // A newer app, checked once a start: offered in Settings, flagged in the home menu.
+    var update by remember { mutableStateOf<Updates.Available?>(null) }
+    LaunchedEffect(Unit) { update = Updates.check() }
     LaunchedEffect(screen) { if (screen !is Screen.Playing && screen !is Screen.Home) player.stop() }
     val toggleFavourite = { ch: Channel ->
         favourites = if (ch.id in favourites) favourites - ch.id else favourites + ch.id
@@ -226,6 +233,7 @@ private fun App(store: LoginStore) {
                 onPlay = { ch, list, category -> screen = Screen.Playing(s.lineup, list, ch, category) },
                 onToggleFavourite = toggleFavourite,
                 onSettings = { screen = Screen.Settings(s.lineup) },
+                updateAvailable = update != null,
             )
         }
         is Screen.Settings -> {
@@ -242,6 +250,7 @@ private fun App(store: LoginStore) {
                         screen = Screen.Setup
                     },
                     onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
+                    update = update,
                 )
             }
         }
