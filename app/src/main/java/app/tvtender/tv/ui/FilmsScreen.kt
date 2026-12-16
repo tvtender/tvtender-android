@@ -179,7 +179,9 @@ fun FilmsScreen(
             FilmCategories(library.kind.title.uppercase(), groups, catPick, focused = true)
             Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
         }
-        Column(Modifier.weight(1f).fillMaxHeight().padding(start = if (area == Area.Categories) 28.dp else 48.dp, top = 20.dp, end = if (area == Area.Categories) 28.dp else 48.dp)) {
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+        HeadlineBackdrop(info?.backdrop)
+        Column(Modifier.fillMaxSize().padding(start = if (area == Area.Categories) 28.dp else 48.dp, top = 20.dp, end = if (area == Area.Categories) 28.dp else 48.dp)) {
             FilmHeadline(focused, info)
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,6 +197,25 @@ fun FilmsScreen(
                 films == null -> Note("Loading…")
                 list.isEmpty() -> Note("No ${library.kind.plural} in this category.")
                 else -> PosterGrid(list, gridPick, area == Area.Grid, resumeById.mapValues { (_, p) -> p.fraction }, watched)
+            }
+        }
+        }
+    }
+}
+
+/**
+ * The focused title's backdrop behind the details at the top, on the right: faded into the background to the
+ * left and below, so the text stays easy to read and the posters sit on plain background.
+ */
+@Composable
+private fun HeadlineBackdrop(url: String?) {
+    androidx.compose.animation.Crossfade(url, animationSpec = androidx.compose.animation.core.tween(450), label = "backdrop") { u ->
+        if (u == null) return@Crossfade
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.7f).fillMaxHeight(0.5f)) {
+                AsyncImage(u, null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, alpha = 0.5f, modifier = Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Palette.bg, 0.45f to Palette.bg.copy(alpha = 0.55f), 1f to Color.Transparent)))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.55f to Palette.bg.copy(alpha = 0.6f), 1f to Palette.bg)))
             }
         }
     }
