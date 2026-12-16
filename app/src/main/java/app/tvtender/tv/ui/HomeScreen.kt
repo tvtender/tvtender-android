@@ -87,9 +87,9 @@ const val ALL = "all"
 enum class Panel { None, Groups, Menu }
 
 private enum class MenuEntry(val label: String, val icon: ImageVector) {
+    Favourites("Favourites", Icons.Filled.Star),
     Search("Search", Icons.Filled.Search),
     LiveTv("Live TV", Icons.Filled.LiveTv),
-    Favourites("Favourites", Icons.Filled.Star),
     Films("Movies", Icons.Filled.Movie),
     Series("Series", Icons.Filled.VideoLibrary),
     Settings("Settings", Icons.Filled.Settings),
