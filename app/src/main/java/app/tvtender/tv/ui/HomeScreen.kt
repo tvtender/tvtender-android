@@ -87,7 +87,7 @@ const val ALL = "all"
 enum class Panel { None, Groups, Menu }
 
 private enum class MenuEntry(val label: String, val icon: ImageVector) {
-    Favourites("Favourites", Icons.Filled.Star),
+    Favourites("Favorites", Icons.Filled.Star),
     Search("Search", Icons.Filled.Search),
     LiveTv("Live TV", Icons.Filled.LiveTv),
     Films("Movies", Icons.Filled.Movie),
@@ -155,7 +155,7 @@ fun HomeScreen(
 
     // Favourites and All channels come first, then the server's groups.
     val groups = remember(categories, channels, favourites) {
-        listOf(Category(FAVOURITES, "Favourites", channels.count(isFav)), Category(ALL, "All channels", channels.size)) +
+        listOf(Category(FAVOURITES, "Favorites", channels.count(isFav)), Category(ALL, "All channels", channels.size)) +
             categories.filter { it.id != FAVOURITES }
     }
     val inGroup = { g: String, ch: Channel -> when (g) { FAVOURITES -> isFav(ch); ALL -> true; else -> ch.categoryId == g } }
@@ -316,7 +316,7 @@ fun HomeScreen(
                 channels = shown, programmes = programmes, onWant = onWant, list = list,
                 row = row, at = atNow, now = now, window = window, isFav = isFav, playingId = playingId,
                 timeFormat = timeFormat, active = panel == Panel.None,
-                empty = if (group == FAVOURITES) "No favourites yet. Hold OK on a channel to add it." else "No channels in this group.",
+                empty = if (group == FAVOURITES) "No favorites yet. Hold OK on a channel to add it." else "No channels in this group.",
             )
         }
         val active = if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv
@@ -408,7 +408,7 @@ private fun Top(
         Spacer(Modifier.width(20.dp))
         Column(horizontalAlignment = Alignment.End) {
             Text(timeFormat.format(Date(now)), fontSize = 20.sp, fontWeight = FontWeight.Light, color = Palette.text)
-            Text(android.text.format.DateFormat.format("EEE d MMM", Date(now)).toString().uppercase(), fontSize = 12.sp, color = Palette.muted, letterSpacing = 1.sp)
+            Text(android.text.format.DateFormat.format("EEE, MMM d", Date(now)).toString().uppercase(), fontSize = 12.sp, color = Palette.muted, letterSpacing = 1.sp)
         }
     }
 }

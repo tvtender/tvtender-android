@@ -231,7 +231,7 @@ private fun AppearanceSection(focus: FocusRequester) {
         }
     }
     Spacer(Modifier.height(36.dp))
-    Text("Accent colour", fontSize = 18.sp, color = Palette.text)
+    Text("Accent color", fontSize = 18.sp, color = Palette.text)
     Spacer(Modifier.height(4.dp))
     Text("Used for the channel playing now, the time line and progress bars.", fontSize = 14.sp, color = Palette.muted)
     Spacer(Modifier.height(14.dp))

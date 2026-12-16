@@ -72,7 +72,7 @@ private val FILM_GROUPS = listOf(
 @Composable
 fun MockVodMenu() {
     val entries: List<Pair<String, ImageVector>> = listOf(
-        "Search" to Icons.Filled.Search, "Live TV" to Icons.Filled.LiveTv, "Favourites" to Icons.Filled.Star,
+        "Search" to Icons.Filled.Search, "Live TV" to Icons.Filled.LiveTv, "Favorites" to Icons.Filled.Star,
         "Films" to Icons.Filled.Movie, "Series" to Icons.Filled.VideoLibrary, "Settings" to Icons.Filled.Settings,
     )
     Box(Modifier.fillMaxSize().background(Palette.bg)) {
@@ -91,7 +91,7 @@ fun MockVodMenu() {
                         .background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(icon, null, Modifier.size(22.dp), tint = when { on -> Palette.onHighlight; label == "Favourites" -> Palette.amber; else -> Palette.muted })
+                    Icon(icon, null, Modifier.size(22.dp), tint = when { on -> Palette.onHighlight; label == "Favorites" -> Palette.amber; else -> Palette.muted })
                     Spacer(Modifier.width(16.dp))
                     Text(label, fontSize = 16.sp, color = if (on) Palette.onHighlight else Palette.muted)
                 }

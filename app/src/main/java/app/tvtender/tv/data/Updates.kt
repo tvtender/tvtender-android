@@ -126,7 +126,7 @@ class InstallResult : BroadcastReceiver() {
             else -> {
                 Log.w("TvUpdates", "update not installed: status $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()}")
                 Updates.installProblem.value = when (status) {
-                    PackageInstaller.STATUS_FAILURE_ABORTED -> "The update was cancelled."
+                    PackageInstaller.STATUS_FAILURE_ABORTED -> "The update was canceled."
                     PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough space on this TV for the update."
                     PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
                         "This update doesn't fit the app on this TV. Ask the person who runs TV Tender for you."

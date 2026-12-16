@@ -373,7 +373,7 @@ private fun OptionsOverlay(
                 Text(channel.name, fontSize = 15.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Option(
-                if (favourite) "Remove from favourites" else "Add to favourites",
+                if (favourite) "Remove from favorites" else "Add to favorites",
                 if (favourite) Icons.Filled.Star else Icons.Outlined.StarOutline, Palette.amber, Modifier.focusRequester(first), onFavourite,
             )
             Option("TV guide", Icons.Filled.EventNote, onClick = onGuide)

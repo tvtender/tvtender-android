@@ -126,7 +126,7 @@ fun SearchScreen(
                     Icon(Icons.Filled.Search, contentDescription = null, tint = Palette.muted, modifier = Modifier.size(24.dp))
                     Spacer(Modifier.width(14.dp))
                     Box(Modifier.weight(1f)) {
-                        if (edit.text.isEmpty()) Text("Channel name, number or programme", fontSize = 24.sp, color = Palette.dim)
+                        if (edit.text.isEmpty()) Text("Channel name, number or program", fontSize = 24.sp, color = Palette.dim)
                         inner()
                     }
                 }
@@ -159,7 +159,7 @@ fun SearchScreen(
                 Spacer(Modifier.width(32.dp))
                 Column(Modifier.weight(1.2f)) {
                     Header("IN THE GUIDE", f.shows.size)
-                    if (f.shows.isEmpty()) None(if (query.length < 2) "Type two letters or more for programmes." else "No programmes coming up match.")
+                    if (f.shows.isEmpty()) None(if (query.length < 2) "Type two letters or more for programs." else "No programs coming up match.")
                     LazyColumn(Modifier.fillMaxSize()) {
                         items(f.shows, key = { (ch, p) -> "${ch.id}-${p.startMs}" }) { (ch, p) ->
                             val airing = p.startMs <= now && p.endMs > now

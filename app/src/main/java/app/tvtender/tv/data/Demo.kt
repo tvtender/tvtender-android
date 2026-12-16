@@ -3,7 +3,7 @@ package app.tvtender.tv.data
 // Made-up channels for screen previews until the app talks to a TV Tender server.
 object Demo {
     val categories = listOf(
-        Category("fav", "Favourites", 6),
+        Category("fav", "Favorites", 6),
         Category("local", "Local", 8),
         Category("news", "News", 6),
         Category("sports", "Sports", 9),
