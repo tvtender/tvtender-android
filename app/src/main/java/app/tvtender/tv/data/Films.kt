@@ -28,7 +28,7 @@ data class Film(
     val categoryId: String = "",
 )
 
-/** What get_vod_info adds: the plot and the rest of the details page. */
+/** What get_vod_info (or get_series_info) adds: the plot and the rest of the details page. */
 data class FilmInfo(
     val plot: String = "",
     val genre: String = "",
@@ -39,16 +39,55 @@ data class FilmInfo(
     val poster: String? = null,
     val year: String? = null,
     val rating: String? = null,
+    /** Series only: how many seasons. */
+    val seasons: Int = 0,
 )
 
+/** Movies or series: the same screens, different player_api requests and words. */
+enum class VodKind(
+    val categoriesAction: String,
+    val listAction: String,
+    val idKey: String,
+    val title: String,
+    private val noun: String,
+    val plural: String,
+) {
+    Movies("get_vod_categories", "get_vod_streams", "stream_id", "Movies", "movie", "movies"),
+    Series("get_series_categories", "get_series", "series_id", "Series", "series", "series");
+
+    fun count(n: Int) = "$n ${if (n == 1) noun else plural}"
+}
+
+/** One episode of a series, as get_series_info lists it. */
+@Serializable
+data class Episode(
+    val id: Int,
+    val season: Int,
+    val number: Int,
+    val title: String,
+    val ext: String = "mp4",
+    val plot: String = "",
+    val durationSecs: Int = 0,
+)
+
+/** A series' details and all its episodes, in order. */
+data class SeriesInfo(val info: FilmInfo, val episodes: List<Episode>) {
+    val seasons: List<Int> get() = episodes.map { it.season }.distinct()
+    fun next(ep: Episode): Episode? {
+        val i = episodes.indexOfFirst { it.id == ep.id }
+        return if (i < 0) null else episodes.getOrNull(i + 1)
+    }
+}
+
 /**
- * Films from TV Tender's player_api (the same requests TiviMate and Smarters make). TV Tender only answers
- * with the categories the admin shows for this TV, and nothing at all when films are off for it.
+ * Films or series from TV Tender's player_api (the same requests TiviMate and Smarters make). TV Tender only
+ * answers with the categories the admin shows for this TV, and nothing at all when they're off for it.
  * Lists are kept for the app's run, so going back to a category doesn't load it again.
  */
-class FilmLibrary(private val login: SavedLogin) {
+class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Movies) {
     private val lists = ConcurrentHashMap<String, List<Film>>()
     private val infos = ConcurrentHashMap<Int, FilmInfo>()
+    private val shows = ConcurrentHashMap<Int, SeriesInfo>()
     @Volatile var categories: List<Category>? = null
         private set
 
@@ -67,10 +106,10 @@ class FilmLibrary(private val login: SavedLogin) {
             json.parseToJsonElement(res.body?.string().orEmpty())
         }
 
-    /** The film categories this TV may see; empty when films are off for it. */
+    /** The categories this TV may see; empty when films (or series) are off for it. */
     suspend fun loadCategories(): List<Category> = withContext(Dispatchers.IO) {
         categories?.let { return@withContext it }
-        val list = (get("get_vod_categories") as? JsonArray).orEmpty().mapNotNull { e ->
+        val list = (get(kind.categoriesAction) as? JsonArray).orEmpty().mapNotNull { e ->
             val o = e as? JsonObject ?: return@mapNotNull null
             val id = o["category_id"].str() ?: return@mapNotNull null
             Category(id, o["category_name"].str().orEmpty(), 0)
@@ -88,7 +127,7 @@ class FilmLibrary(private val login: SavedLogin) {
     suspend fun films(categoryId: String): List<Film> = withContext(Dispatchers.IO) {
         lists[categoryId]?.let { return@withContext it }
         val out = ArrayList<Film>()
-        http.newCall(Request.Builder().url(url("get_vod_streams", mapOf("category_id" to categoryId))).build()).execute().use { res ->
+        http.newCall(Request.Builder().url(url(kind.listAction, mapOf("category_id" to categoryId))).build()).execute().use { res ->
             if (res.code == 401 || res.code == 403) throw LoginRefused()
             if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
             val body = res.body ?: return@use
@@ -118,11 +157,12 @@ class FilmLibrary(private val login: SavedLogin) {
             val key = r.nextName()
             val v = r.scalar()
             when (key) {
-                "stream_id" -> id = v?.toDoubleOrNull()?.toInt()
+                kind.idKey -> id = v?.toDoubleOrNull()?.toInt()
                 "name" -> name = v.orEmpty()
-                "stream_icon" -> poster = v?.takeIf { it.startsWith("http") }
+                "stream_icon", "cover" -> if (poster == null) poster = v?.takeIf { it.startsWith("http") }
                 "rating" -> rating = v
-                "year" -> year = v
+                "year" -> if (!v.isNullOrBlank()) year = v
+                "releaseDate", "release_date" -> if (year == null) year = v?.take(4)?.takeIf { it.length == 4 && it.all(Char::isDigit) }
                 "container_extension" -> if (!v.isNullOrBlank()) ext = v
             }
         }
@@ -132,30 +172,79 @@ class FilmLibrary(private val login: SavedLogin) {
 
     /** The details page's information, or null when the server has none (a hidden or removed film). */
     suspend fun info(film: Film): FilmInfo? = withContext(Dispatchers.IO) {
+        if (kind == VodKind.Series) return@withContext series(film)?.info
         infos[film.id]?.let { return@withContext it }
         val o = get("get_vod_info", mapOf("vod_id" to film.id.toString())) as? JsonObject ?: return@withContext null
         val i = o["info"] as? JsonObject ?: return@withContext null
+        val info = infoOf(i)
+        infos[film.id] = info
+        info
+    }
+
+    fun cachedSeries(id: Int): SeriesInfo? = shows[id]
+
+    /** A series' details and episodes (get_series_info), or null when the server has none. */
+    suspend fun series(show: Film): SeriesInfo? = withContext(Dispatchers.IO) {
+        shows[show.id]?.let { return@withContext it }
+        val o = get("get_series_info", mapOf("series_id" to show.id.toString())) as? JsonObject ?: return@withContext null
+        val eps = ArrayList<Episode>()
+        fun add(seasonKey: String?, e: JsonElement) {
+            val x = e as? JsonObject ?: return
+            val id = x["id"].str()?.toDoubleOrNull()?.toInt() ?: return
+            val number = x["episode_num"].str()?.toDoubleOrNull()?.toInt() ?: 0
+            val ei = x["info"] as? JsonObject
+            eps += Episode(
+                id = id,
+                season = x["season"].str()?.toDoubleOrNull()?.toInt() ?: seasonKey?.toIntOrNull() ?: 1,
+                number = number,
+                title = episodeTitle(x["title"].str().orEmpty(), number),
+                ext = x["container_extension"].str() ?: "mp4",
+                plot = (ei?.get("plot").str() ?: ei?.get("overview").str()).orEmpty().trim(),
+                durationSecs = ei?.get("duration_secs").str()?.toDoubleOrNull()?.toInt() ?: durationOf(ei?.get("duration").str()),
+            )
+        }
+        // Providers send {"1": [...], "2": [...]} or, now and then, [[...], [...]].
+        when (val e = o["episodes"]) {
+            is JsonObject -> e.forEach { (k, v) -> (v as? JsonArray)?.forEach { add(k, it) } }
+            is JsonArray -> e.forEach { v -> if (v is JsonArray) v.forEach { add(null, it) } else add(null, v) }
+            else -> {}
+        }
+        eps.sortWith(compareBy({ it.season }, { it.number }))
+        val info = infoOf(o["info"] as? JsonObject ?: JsonObject(emptyMap())).copy(seasons = eps.map { it.season }.distinct().size)
+        SeriesInfo(info, eps.distinctBy { it.id }).also { shows[show.id] = it }
+    }
+
+    private fun infoOf(i: JsonObject): FilmInfo {
         val backdrop = when (val b = i["backdrop_path"]) {
             is JsonArray -> b.firstOrNull().str()
             else -> b.str()
         }?.takeIf { it.startsWith("http") }
-        val info = FilmInfo(
+        return FilmInfo(
             plot = (i["plot"].str() ?: i["description"].str()).orEmpty().trim(),
             genre = i["genre"].str().orEmpty(),
             director = i["director"].str().orEmpty(),
             cast = (i["cast"].str() ?: i["actors"].str()).orEmpty(),
             durationSecs = i["duration_secs"].str()?.toDoubleOrNull()?.toInt() ?: durationOf(i["duration"].str()),
             backdrop = backdrop,
-            poster = (i["movie_image"].str() ?: i["cover_big"].str())?.takeIf { it.startsWith("http") },
-            year = (i["releasedate"].str() ?: i["release_date"].str())?.take(4)?.takeIf { it.all(Char::isDigit) && it.length == 4 },
+            poster = (i["movie_image"].str() ?: i["cover_big"].str() ?: i["cover"].str())?.takeIf { it.startsWith("http") },
+            year = (i["releasedate"].str() ?: i["release_date"].str() ?: i["releaseDate"].str())?.take(4)?.takeIf { it.all(Char::isDigit) && it.length == 4 },
             rating = i["rating"].str().cleanRating(),
         )
-        infos[film.id] = info
-        info
     }
 
     /** Where the player opens a film; TV Tender redirects it to the provider. */
     fun url(film: Film): String = "${login.server}/movie/${login.username}/${login.password}/${film.id}.${film.ext}"
+
+    /** Where the player opens an episode. */
+    fun url(ep: Episode): String = "${login.server}/series/${login.username}/${login.password}/${ep.id}.${ep.ext}"
+}
+
+private val EPISODE_TAG = Regex("""^.*?\bS\d{1,3}\s*E\d{1,4}\b\s*[-–:|]?\s*""", RegexOption.IGNORE_CASE)
+
+/** "Show - S01E03 - The Storm" → "The Storm"; nothing left → "Episode 3". */
+private fun episodeTitle(raw: String, number: Int): String {
+    val t = raw.replace(EPISODE_TAG, "").trim()
+    return t.ifBlank { "Episode $number" }
 }
 
 /** The next value as text (numbers too), or null for null, objects and arrays (skipped). */
@@ -186,15 +275,37 @@ private fun durationOf(s: String?): Int {
     return Regex("""(\d+)\s*min""").find(s)?.groupValues?.get(1)?.toIntOrNull()?.times(60) ?: 0
 }
 
-/** How far into a film this TV got. */
+/**
+ * How far into a film this TV got. For a series, [film] is the episode, [series] the series, and a finished
+ * episode stays as the series' record (position = length) so its page offers the next one.
+ */
 @Serializable
-data class FilmProgress(val film: Film, val positionMs: Long, val durationMs: Long, val at: Long)
+data class FilmProgress(
+    val film: Film,
+    val positionMs: Long,
+    val durationMs: Long,
+    val at: Long,
+    val series: Film? = null,
+    val season: Int = 0,
+    val episode: Int = 0,
+) {
+    val finished: Boolean get() = durationMs > 0 && positionMs >= durationMs
+}
+
+/** What the posters screen needs from a progress store. */
+interface VodShelf {
+    /** Continue watching, newest first; for series each entry's [FilmProgress.film] is the series. */
+    fun continueWatching(): List<FilmProgress>
+    /** Posters that get a tick. */
+    val ticked: Set<Int>
+}
 
 /**
  * Resume points and watched films, on this TV, per login. A film counts as watched near its end; then its
  * resume point goes, and it leaves Continue watching.
  */
-class FilmProgressStore(context: Context, username: String) {
+class FilmProgressStore(context: Context, username: String) : VodShelf {
+    override val ticked: Set<Int> get() = watched
     private val prefs = context.getSharedPreferences("films-$username", Context.MODE_PRIVATE)
 
     private fun all(): Map<Int, FilmProgress> =
@@ -207,7 +318,7 @@ class FilmProgressStore(context: Context, username: String) {
     val watched: Set<Int> get() = prefs.getStringSet("watched", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
 
     /** Newest first. */
-    fun continueWatching(): List<FilmProgress> = all().values.sortedByDescending { it.at }
+    override fun continueWatching(): List<FilmProgress> = all().values.sortedByDescending { it.at }
 
     fun save(film: Film, positionMs: Long, durationMs: Long) {
         val map = all().toMutableMap()
@@ -227,5 +338,43 @@ class FilmProgressStore(context: Context, username: String) {
     fun clear(id: Int) {
         val keep = all().values.filter { it.film.id != id }
         prefs.edit().putString("progress", json.encodeToString(kotlinx.serialization.builtins.ListSerializer(FilmProgress.serializer()), keep)).apply()
+    }
+}
+
+/**
+ * Where this TV got to in each series: one record per series, the last episode played. Plus the episodes
+ * watched to the end, for their ticks.
+ */
+class SeriesProgressStore(context: Context, username: String) : VodShelf {
+    private val prefs = context.getSharedPreferences("series-$username", Context.MODE_PRIVATE)
+    private val serializer = kotlinx.serialization.builtins.ListSerializer(FilmProgress.serializer())
+
+    private fun all(): List<FilmProgress> =
+        prefs.getString("shows", null)?.let { s -> runCatching { json.decodeFromString(serializer, s) }.getOrNull() }.orEmpty()
+
+    fun last(seriesId: Int): FilmProgress? = all().firstOrNull { it.series?.id == seriesId }
+
+    val watched: Set<Int> get() = prefs.getStringSet("watched", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
+
+    override val ticked: Set<Int> get() = emptySet()
+
+    /** The series, newest first; a part-watched episode's progress shows on the series' poster. */
+    override fun continueWatching(): List<FilmProgress> = all().sortedByDescending { it.at }.mapNotNull { p ->
+        p.series?.let { s -> p.copy(film = s, positionMs = if (p.finished) 0 else p.positionMs) }
+    }
+
+    fun save(show: Film, ep: Episode, positionMs: Long, durationMs: Long, isLast: Boolean) {
+        val done = durationMs > 0 && positionMs >= durationMs * 0.95
+        if (done) prefs.edit().putStringSet("watched", (watched + ep.id).map { it.toString() }.toSet()).apply()
+        val asFilm = Film(ep.id, ep.title, show.poster, null, null, ep.ext, show.id.toString())
+        val now = System.currentTimeMillis()
+        val mine = when {
+            done && isLast -> null // the whole series is watched: it leaves Continue watching
+            done -> FilmProgress(asFilm, durationMs, durationMs, now, show, ep.season, ep.number)
+            positionMs >= 30_000 -> FilmProgress(asFilm, positionMs, durationMs, now, show, ep.season, ep.number)
+            else -> return // a quick look: keep where the series was
+        }
+        val keep = (listOfNotNull(mine) + all().filter { it.series?.id != show.id }).take(50)
+        prefs.edit().putString("shows", json.encodeToString(serializer, keep)).apply()
     }
 }

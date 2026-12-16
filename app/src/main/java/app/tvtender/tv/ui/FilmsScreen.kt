@@ -72,6 +72,7 @@ import app.tvtender.tv.data.Film
 import app.tvtender.tv.data.FilmInfo
 import app.tvtender.tv.data.FilmLibrary
 import app.tvtender.tv.data.FilmProgressStore
+import app.tvtender.tv.data.VodShelf
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,7 +94,7 @@ private enum class Area { Categories, Grid }
 @Composable
 fun FilmsScreen(
     library: FilmLibrary,
-    progress: FilmProgressStore,
+    progress: VodShelf,
     startCategory: String?,
     startFilm: Int?,
     onOpen: (Film, category: String) -> Unit,
@@ -105,7 +106,7 @@ fun FilmsScreen(
         if (cats == null) cats = runCatching { library.loadCategories() }.getOrElse { failed = true; emptyList() }
     }
     val resume = remember { progress.continueWatching() }
-    val watched = remember { progress.watched }
+    val watched = remember { progress.ticked }
     val resumeById = remember(resume) { resume.associateBy { it.film.id } }
     val groups = remember(cats) {
         (if (resume.isNotEmpty()) listOf(Category(CONTINUE, "Continue watching", resume.size)) else emptyList()) + cats.orEmpty()
@@ -175,7 +176,7 @@ fun FilmsScreen(
     ) {
         // The categories show while one is being picked; browsing the posters gives them the whole screen.
         if (area == Area.Categories) {
-            FilmCategories(groups, catPick, focused = true)
+            FilmCategories(library.kind.title.uppercase(), groups, catPick, focused = true)
             Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
         }
         Column(Modifier.weight(1f).fillMaxHeight().padding(start = if (area == Area.Categories) 28.dp else 48.dp, top = 20.dp, end = if (area == Area.Categories) 28.dp else 48.dp)) {
@@ -185,14 +186,14 @@ fun FilmsScreen(
                 if (area == Area.Grid) { Text("◂ ", fontSize = 13.sp, color = Palette.dim) }
                 Text(groups.getOrNull(catPick)?.name.orEmpty(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Spacer(Modifier.width(10.dp))
-                if (films != null) Text("${list.size} movie${if (list.size == 1) "" else "s"}", fontSize = 13.sp, color = Palette.dim)
+                if (films != null) Text(library.kind.count(list.size), fontSize = 13.sp, color = Palette.dim)
             }
             Spacer(Modifier.height(10.dp))
             when {
-                failed -> Note("Couldn't load the movies. Check the TV's internet connection.")
-                cats != null && groups.isEmpty() -> Note("No movies on this TV.")
+                failed -> Note("Couldn't load the ${library.kind.plural}. Check the TV's internet connection.")
+                cats != null && groups.isEmpty() -> Note("No ${library.kind.plural} on this TV.")
                 films == null -> Note("Loading…")
-                list.isEmpty() -> Note("No movies in this category.")
+                list.isEmpty() -> Note("No ${library.kind.plural} in this category.")
                 else -> PosterGrid(list, gridPick, area == Area.Grid, resumeById.mapValues { (_, p) -> p.fraction }, watched)
             }
         }
@@ -208,7 +209,7 @@ private fun Note(text: String) {
 }
 
 @Composable
-private fun FilmCategories(groups: List<Category>, pick: Int, focused: Boolean) {
+private fun FilmCategories(title: String, groups: List<Category>, pick: Int, focused: Boolean) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (pick - 3).coerceAtLeast(0))
     LaunchedEffect(pick) {
         val first = list.firstVisibleItemIndex
@@ -216,7 +217,7 @@ private fun FilmCategories(groups: List<Category>, pick: Int, focused: Boolean) 
         if (pick < first + 1 || pick > first + visible - 2) list.animateScrollToItem((pick - 3).coerceAtLeast(0))
     }
     Column(Modifier.width(259.dp).fillMaxHeight().padding(top = 28.dp, bottom = 16.dp)) {
-        Text("MOVIES", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 20.dp))
+        Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 20.dp))
         Spacer(Modifier.height(14.dp))
         LazyColumn(state = list, userScrollEnabled = false) {
             itemsIndexed(groups, key = { _, g -> g.id }) { i, g ->
@@ -250,9 +251,10 @@ private fun FilmHeadline(film: Film?, info: FilmInfo?) {
     }
 }
 
-private fun metaLine(film: Film, info: FilmInfo?): String = listOfNotNull(
+internal fun metaLine(film: Film, info: FilmInfo?): String = listOfNotNull(
     info?.year ?: film.year,
     info?.durationSecs?.takeIf { it > 0 }?.let { lengthText(it) },
+    info?.seasons?.takeIf { it > 0 }?.let { if (it == 1) "1 season" else "$it seasons" },
     (info?.rating ?: film.rating)?.let { "★ $it" },
     info?.genre?.takeIf { it.isNotBlank() },
 ).joinToString("  ·  ")
@@ -420,6 +422,10 @@ fun FilmPlayerScreen(
     startMs: Long,
     onSave: (positionMs: Long, durationMs: Long) -> Unit,
     onExit: () -> Unit,
+    /** Played to the end (a series plays its next episode here). */
+    onEnded: () -> Unit = onExit,
+    /** The next episode ("S1 E4 · Title"): near the end a countdown offers it, with Play now and Cancel. */
+    upNext: String? = null,
 ) {
     val scope = rememberCoroutineScope()
     var pos by remember { mutableLongStateOf(startMs) }
@@ -433,8 +439,14 @@ fun FilmPlayerScreen(
     var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var panel by remember { mutableStateOf(FilmPanel.None) }
     var stoppedAt by remember { mutableStateOf<Long?>(null) }
+    // The countdown to the next episode: when it plays, and whether Cancel was picked.
+    var nextAt by remember { mutableStateOf<Long?>(null) }
+    var nextCancelled by remember { mutableStateOf(false) }
+    var nextChoice by remember { mutableIntStateOf(0) } // 0 Play now, 1 Cancel
 
     fun save() { if (dur > 0) onSave(player.currentPosition, dur) }
+    fun goNext() { nextAt = null; if (dur > 0) onSave(dur, dur); onEnded() }
+    fun cancelNext() { nextAt = null; nextCancelled = true }
     fun start(from: Long) {
         failed = false
         loading = true
@@ -452,8 +464,12 @@ fun FilmPlayerScreen(
                 loading = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) failed = false
                 if (state == Player.STATE_ENDED) {
-                    if (dur > 0) onSave(dur, dur) // watched
-                    onExit()
+                    if (upNext != null && !nextCancelled) {
+                        if (nextAt == null) nextAt = System.currentTimeMillis() + 10_000
+                    } else {
+                        if (dur > 0) onSave(dur, dur) // watched
+                        if (upNext != null) onExit() else onEnded()
+                    }
                 }
             }
         }
@@ -472,6 +488,9 @@ fun FilmPlayerScreen(
             playing = player.isPlaying
             seekTo?.let { t -> if (kotlin.math.abs(pos - t) < 1500 && !loading) seekTo = null }
             if (clock - lastSave > 15_000 && playing) { save(); lastSave = clock }
+            // The closing seconds of an episode: count down to the next one.
+            if (upNext != null && !nextCancelled && nextAt == null && playing && dur > 60_000 && dur - pos <= 12_000) nextAt = clock + 10_000
+            nextAt?.let { if (clock >= it) goNext() }
         }
     }
     // Home button: save and close the stream; back in the app, carry on from there.
@@ -483,7 +502,7 @@ fun FilmPlayerScreen(
     val subtitles = subtitleChoices(tracks)
 
     fun exit() { save(); onExit() }
-    BackHandler { if (panel != FilmPanel.None) panel = if (panel == FilmPanel.Pick) FilmPanel.None else FilmPanel.Pick else exit() }
+    BackHandler { if (nextAt != null) cancelNext() else if (panel != FilmPanel.None) panel = if (panel == FilmPanel.Pick) FilmPanel.None else FilmPanel.Pick else exit() }
 
     fun seekBy(ms: Long) {
         val from = seekTo ?: pos
@@ -507,6 +526,11 @@ fun FilmPlayerScreen(
             }
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown || panel != FilmPanel.None) return@onKeyEvent false
+                if (nextAt != null) return@onKeyEvent when (e.key) {
+                    Key.DirectionLeft, Key.DirectionRight -> { nextChoice = 1 - nextChoice; true }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (nextChoice == 0) goNext() else cancelNext(); true }
+                    else -> true
+                }
                 // Holding Left or Right skips further each time: 10 s, then 30 s, then a minute.
                 val repeat = e.nativeKeyEvent.repeatCount
                 val step = when { repeat < 4 -> 10_000L; repeat < 12 -> 30_000L; else -> 60_000L }
@@ -539,7 +563,10 @@ fun FilmPlayerScreen(
                 Icon(Icons.Filled.Pause, "Paused", Modifier.size(48.dp), tint = Color.White)
             }
         }
-        if ((paused || failed || clock < showUntil || seekTo != null) && panel == FilmPanel.None) {
+        val counting = nextAt
+        if (counting != null && upNext != null) {
+            NextUp(upNext, ((counting - clock + 999) / 1000).coerceAtLeast(0).toInt(), nextChoice, Modifier.align(Alignment.BottomEnd))
+        } else if ((paused || failed || clock < showUntil || seekTo != null) && panel == FilmPanel.None) {
             FilmBar(film, seekTo ?: pos, dur, buffered, failed, hasTracks = audio.size > 1 || subtitles.isNotEmpty(), Modifier.align(Alignment.BottomStart))
         }
         when (panel) {
@@ -556,12 +583,40 @@ fun FilmPlayerScreen(
     }
 }
 
+/** "Up next" over the end of an episode: the countdown, Play now and Cancel. */
+@Composable
+private fun NextUp(label: String, seconds: Int, choice: Int, modifier: Modifier) {
+    val shape = RoundedCornerShape(6.dp)
+    Column(
+        modifier.padding(end = 48.dp, bottom = 48.dp).width(420.dp).clip(shape).background(Palette.panel.copy(alpha = 0.95f))
+            .border(1.dp, Palette.border, shape).padding(20.dp),
+    ) {
+        Text("UP NEXT", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp)
+        Spacer(Modifier.height(6.dp))
+        Text(label, fontSize = 18.sp, color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Text("Starts in $seconds s", fontSize = 14.sp, color = Palette.muted)
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf("▶  Play now", "Cancel").forEachIndexed { i, t ->
+                val on = i == choice
+                val s = RoundedCornerShape(2.dp)
+                Box(
+                    Modifier.height(40.dp).clip(s).background(if (on) Palette.highlight else Palette.panel2)
+                        .border(1.dp, if (on) Color.Transparent else Palette.border, s).padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(t, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = onFocus(on)) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun FilmBar(film: Film, pos: Long, dur: Long, buffered: Long, failed: Boolean, hasTracks: Boolean, modifier: Modifier) {
     Box(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))) {
         Column(Modifier.fillMaxWidth().padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 40.dp)) {
             Text(film.name, fontSize = 26.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (failed) Text("Couldn't play this movie. Press OK to try again.", fontSize = 15.sp, color = Palette.amber)
+            if (failed) Text("Couldn't play this. Press OK to try again.", fontSize = 15.sp, color = Palette.amber)
             Spacer(Modifier.height(16.dp))
             Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
                 if (dur > 0) {

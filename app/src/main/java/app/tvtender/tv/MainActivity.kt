@@ -149,6 +149,10 @@ private sealed interface Screen {
     data class Films(val lineup: Lineup, val category: String? = null, val film: Int? = null) : Screen
     data class FilmPage(val lineup: Lineup, val film: app.tvtender.tv.data.Film, val category: String) : Screen
     data class FilmPlaying(val lineup: Lineup, val film: app.tvtender.tv.data.Film, val category: String, val startMs: Long) : Screen
+    /** Series, at [category] and [series] (coming back from a series' page). */
+    data class Series(val lineup: Lineup, val category: String? = null, val series: Int? = null) : Screen
+    data class SeriesPage(val lineup: Lineup, val series: app.tvtender.tv.data.Film, val category: String, val episode: Int? = null) : Screen
+    data class EpisodePlaying(val lineup: Lineup, val series: app.tvtender.tv.data.Film, val category: String, val episode: app.tvtender.tv.data.Episode, val startMs: Long) : Screen
 }
 
 @Composable
@@ -180,12 +184,16 @@ private fun App(store: LoginStore) {
     // A newer app, checked once a start: offered in Settings, flagged in the home menu.
     var update by remember { mutableStateOf<Updates.Available?>(null) }
     LaunchedEffect(Unit) { update = Updates.check() }
-    LaunchedEffect(screen) { if (screen !is Screen.Playing && screen !is Screen.Home && screen !is Screen.FilmPlaying) player.stop() }
+    LaunchedEffect(screen) { if (screen !is Screen.Playing && screen !is Screen.Home && screen !is Screen.FilmPlaying && screen !is Screen.EpisodePlaying) player.stop() }
     // Films: the menu offers them when the server sends this TV any film categories.
     val films = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it) } }
     val filmProgress = remember(login) { login?.let { app.tvtender.tv.data.FilmProgressStore(context, it.username) } }
     var hasFilms by remember(login) { mutableStateOf(false) }
     LaunchedEffect(films) { hasFilms = films != null && runCatching { films.loadCategories().isNotEmpty() }.getOrDefault(false) }
+    val shows = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it, app.tvtender.tv.data.VodKind.Series) } }
+    val showProgress = remember(login) { login?.let { app.tvtender.tv.data.SeriesProgressStore(context, it.username) } }
+    var hasSeries by remember(login) { mutableStateOf(false) }
+    LaunchedEffect(shows) { hasSeries = shows != null && runCatching { shows.loadCategories().isNotEmpty() }.getOrDefault(false) }
     val toggleFavourite = { ch: Channel ->
         favourites = if (ch.id in favourites) favourites - ch.id else favourites + ch.id
         prefs?.favourites = favourites
@@ -304,6 +312,8 @@ private fun App(store: LoginStore) {
                 updateAvailable = update != null,
                 hasFilms = hasFilms,
                 onFilms = { screen = Screen.Films(s.lineup) },
+                hasSeries = hasSeries,
+                onSeries = { screen = Screen.Series(s.lineup) },
             )
         }
         is Screen.Films -> {
@@ -331,6 +341,40 @@ private fun App(store: LoginStore) {
                 player, lib.url(s.film), s.film, s.startMs,
                 onSave = { p, d -> store.save(s.film, p, d) },
                 onExit = { screen = Screen.FilmPage(s.lineup, s.film, s.category) },
+            )
+        }
+        is Screen.Series -> {
+            val lib = shows ?: return
+            val store = showProgress ?: return
+            FilmsScreen(
+                lib, store, s.category, s.series,
+                onOpen = { f, cat -> screen = Screen.SeriesPage(s.lineup, f, cat) },
+                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
+            )
+        }
+        is Screen.SeriesPage -> key(s.series.id) {
+            val lib = shows ?: return
+            val store = showProgress ?: return
+            app.tvtender.tv.ui.SeriesScreen(
+                lib, store, s.series, s.episode,
+                onPlay = { ep, from -> screen = Screen.EpisodePlaying(s.lineup, s.series, s.category, ep, from) },
+                onBack = { screen = Screen.Series(s.lineup, s.category, s.series.id) },
+            )
+        }
+        is Screen.EpisodePlaying -> key(s.episode.id) {
+            val lib = shows ?: return
+            val store = showProgress ?: return
+            val next = lib.cachedSeries(s.series.id)?.next(s.episode)
+            val ep = s.episode
+            FilmPlayerScreen(
+                player, lib.url(ep),
+                app.tvtender.tv.data.Film(ep.id, "${s.series.name}  ·  S${ep.season} E${ep.number}  ·  ${ep.title}", s.series.poster, ext = ep.ext),
+                s.startMs,
+                onSave = { p, d -> store.save(s.series, ep, p, d, isLast = next == null) },
+                onExit = { screen = Screen.SeriesPage(s.lineup, s.series, s.category, ep.id) },
+                // The next episode plays straight on; after the last, back to the series.
+                upNext = next?.let { n -> "S${n.season} E${n.number}  ·  ${n.title}" },
+                onEnded = { screen = next?.let { n -> Screen.EpisodePlaying(s.lineup, s.series, s.category, n, 0) } ?: Screen.SeriesPage(s.lineup, s.series, s.category, ep.id) },
             )
         }
         is Screen.Settings -> {

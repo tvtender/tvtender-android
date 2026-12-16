@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -90,6 +91,7 @@ private enum class MenuEntry(val label: String, val icon: ImageVector) {
     LiveTv("Live TV", Icons.Filled.LiveTv),
     Favourites("Favourites", Icons.Filled.Star),
     Films("Movies", Icons.Filled.Movie),
+    Series("Series", Icons.Filled.VideoLibrary),
     Settings("Settings", Icons.Filled.Settings),
 }
 
@@ -138,9 +140,14 @@ fun HomeScreen(
     /** This TV gets films: the menu has Films. */
     hasFilms: Boolean = false,
     onFilms: () -> Unit = {},
+    /** This TV gets series: the menu has Series. */
+    hasSeries: Boolean = false,
+    onSeries: () -> Unit = {},
 ) {
     // The menu's entries: Films only when this TV gets films.
-    val menu = remember(hasFilms) { MenuEntry.entries.filter { it != MenuEntry.Films || hasFilms } }
+    val menu = remember(hasFilms, hasSeries) {
+        MenuEntry.entries.filter { (it != MenuEntry.Films || hasFilms) && (it != MenuEntry.Series || hasSeries) }
+    }
     val context = LocalContext.current
     val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
     val now by produceState(System.currentTimeMillis()) { while (true) { delay(15_000); value = System.currentTimeMillis() } }
@@ -216,6 +223,7 @@ fun HomeScreen(
             MenuEntry.LiveTv -> { showGroup(if (group == FAVOURITES) ALL else group); panel = Panel.None }
             MenuEntry.Favourites -> { showGroup(FAVOURITES); panel = Panel.None }
             MenuEntry.Films -> onFilms()
+            MenuEntry.Series -> onSeries()
             MenuEntry.Settings -> onSettings()
         }
     }
