@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -88,6 +89,7 @@ private enum class MenuEntry(val label: String, val icon: ImageVector) {
     Search("Search", Icons.Filled.Search),
     LiveTv("Live TV", Icons.Filled.LiveTv),
     Favourites("Favourites", Icons.Filled.Star),
+    Films("Films", Icons.Filled.Movie),
     Settings("Settings", Icons.Filled.Settings),
 }
 
@@ -133,7 +135,12 @@ fun HomeScreen(
     onSearch: (category: String, channel: Int?) -> Unit = { _, _ -> },
     /** A newer app is out: Settings gets an amber dot in the rail and menu. */
     updateAvailable: Boolean = false,
+    /** This TV gets films: the menu has Films. */
+    hasFilms: Boolean = false,
+    onFilms: () -> Unit = {},
 ) {
+    // The menu's entries: Films only when this TV gets films.
+    val menu = remember(hasFilms) { MenuEntry.entries.filter { it != MenuEntry.Films || hasFilms } }
     val context = LocalContext.current
     val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
     val now by produceState(System.currentTimeMillis()) { while (true) { delay(15_000); value = System.currentTimeMillis() } }
@@ -165,7 +172,7 @@ fun HomeScreen(
 
     var panel by remember { mutableStateOf(startPanel) }
     var groupPick by remember { mutableIntStateOf(groups.indexOfFirst { it.id == group }.coerceAtLeast(0)) }
-    var menuPick by remember { mutableIntStateOf((if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv).ordinal) }
+    var menuPick by remember { mutableIntStateOf(menu.indexOf(if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv)) }
     var held by remember { mutableStateOf(false) } // OK is being held: a favourite, not a play
 
     val channel = shown.getOrNull(row)
@@ -202,12 +209,13 @@ fun HomeScreen(
         if (at <= now) { at = 0L; windowShift = 0 }
         return true
     }
-    fun menuStart() = (if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv).ordinal
+    fun menuStart() = menu.indexOf(if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv)
     fun menuChoose(entry: MenuEntry) {
         when (entry) {
             MenuEntry.Search -> onSearch(group, channel?.id)
             MenuEntry.LiveTv -> { showGroup(if (group == FAVOURITES) ALL else group); panel = Panel.None }
             MenuEntry.Favourites -> { showGroup(FAVOURITES); panel = Panel.None }
+            MenuEntry.Films -> onFilms()
             MenuEntry.Settings -> onSettings()
         }
     }
@@ -280,9 +288,9 @@ fun HomeScreen(
                     }
                     Panel.Menu -> when (e.key) {
                         Key.DirectionUp -> { menuPick = (menuPick - 1).coerceAtLeast(0); true }
-                        Key.DirectionDown -> { menuPick = (menuPick + 1).coerceAtMost(MenuEntry.entries.lastIndex); true }
+                        Key.DirectionDown -> { menuPick = (menuPick + 1).coerceAtMost(menu.lastIndex); true }
                         Key.DirectionRight -> { groupPick = groups.indexOfFirst { it.id == group }.coerceAtLeast(0); panel = Panel.Groups; true }
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { menuChoose(MenuEntry.entries[menuPick]); true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { menuChoose(menu[menuPick]); true }
                         Key.DirectionLeft, Key.Menu -> true
                         else -> false
                     }
@@ -305,7 +313,7 @@ fun HomeScreen(
         }
         val active = if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv
         if (shift > 0.dp) Row(Modifier.fillMaxHeight().offset(x = shift - RAIL - GROUPS).background(Palette.bg)) {
-            Rail(active, updateAvailable)
+            Rail(menu, active, updateAvailable)
             GroupsPanel(groups, groupPick, group, focused = panel == Panel.Groups)
         }
         // The menu: the icon rail widens into a card (its icons stay where they were), over everything dimmed.
@@ -313,7 +321,7 @@ fun HomeScreen(
         val dim by animateFloatAsState(if (menuOpen) 0.6f else 0f, tween(180), label = "dim")
         val menuWidth by animateDpAsState(if (menuOpen) MENU else RAIL, tween(180), label = "menu")
         if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
-        if (menuOpen || menuWidth > RAIL) MenuCard(menuPick, active, menuWidth, updateAvailable)
+        if (menuOpen || menuWidth > RAIL) MenuCard(menu, menuPick, active, menuWidth, updateAvailable)
         NumberBox(numbers, Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 28.dp))
     }
 }
@@ -544,13 +552,13 @@ private fun GuideRow(
 // ---------- Rail, groups, menu ----------
 
 @Composable
-private fun Rail(active: MenuEntry, updateAvailable: Boolean) {
+private fun Rail(menu: List<MenuEntry>, active: MenuEntry, updateAvailable: Boolean) {
     Column(
         Modifier.width(RAIL).fillMaxHeight().background(Palette.bg),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(RAIL_TOP))
-        MenuEntry.entries.forEach { e ->
+        menu.forEach { e ->
             Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
                 if (e == active) Box(Modifier.align(Alignment.CenterStart).width(2.dp).height(24.dp).background(Palette.accent))
                 Icon(e.icon, contentDescription = e.label, tint = if (e == active) Palette.text else Palette.dim, modifier = Modifier.size(22.dp))
@@ -595,7 +603,7 @@ private fun GroupsPanel(groups: List<Category>, pick: Int, current: String, focu
 }
 
 @Composable
-private fun MenuCard(pick: Int, active: MenuEntry, width: Dp, updateAvailable: Boolean) {
+private fun MenuCard(menu: List<MenuEntry>, pick: Int, active: MenuEntry, width: Dp, updateAvailable: Boolean) {
     val shape = RoundedCornerShape(6.dp)
     // Icons sit at the rail's own positions: 4 + 6 + 7 = 17dp in (centred like the rail's), first item at RAIL_TOP.
     Column(
@@ -604,7 +612,7 @@ private fun MenuCard(pick: Int, active: MenuEntry, width: Dp, updateAvailable: B
     ) {
         Image(painterResource(R.drawable.logo), contentDescription = "TV Tender", modifier = Modifier.padding(start = 14.dp).height(24.dp))
         Spacer(Modifier.height(14.dp))
-        MenuEntry.entries.forEachIndexed { i, e ->
+        menu.forEachIndexed { i, e ->
             val on = i == pick
             Row(
                 Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(2.dp))

@@ -1,0 +1,594 @@
+package app.tvtender.tv.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+import app.tvtender.tv.data.Category
+import app.tvtender.tv.data.Film
+import app.tvtender.tv.data.FilmInfo
+import app.tvtender.tv.data.FilmLibrary
+import app.tvtender.tv.data.FilmProgressStore
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** Continue watching: the films this TV stopped part-way through, newest first. */
+const val CONTINUE = "continue"
+private const val COLS = 6
+
+private enum class Area { Categories, Grid }
+
+/**
+ * Films: categories on the left (like the guide's groups), a grid of posters on the right, and the focused
+ * film's details above it.
+ *
+ * Keys (handled here, like the home screen):
+ * - Categories: Up/Down pick (the posters follow), OK or Right go to the posters, Back or Left close Films.
+ * - Posters: arrows move, OK opens the film, Back (or Left on the first column) returns to the categories.
+ */
+@Composable
+fun FilmsScreen(
+    library: FilmLibrary,
+    progress: FilmProgressStore,
+    startCategory: String?,
+    startFilm: Int?,
+    onOpen: (Film, category: String) -> Unit,
+    onBack: () -> Unit,
+) {
+    var cats by remember { mutableStateOf(library.categories) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (cats == null) cats = runCatching { library.loadCategories() }.getOrElse { failed = true; emptyList() }
+    }
+    val resume = remember { progress.continueWatching() }
+    val watched = remember { progress.watched }
+    val resumeById = remember(resume) { resume.associateBy { it.film.id } }
+    val groups = remember(cats) {
+        (if (resume.isNotEmpty()) listOf(Category(CONTINUE, "Continue watching", resume.size)) else emptyList()) + cats.orEmpty()
+    }
+    var catPick by remember(groups) { mutableIntStateOf(groups.indexOfFirst { it.id == startCategory }.coerceAtLeast(0)) }
+    val catId = groups.getOrNull(catPick)?.id
+    var area by remember { mutableStateOf(if (startFilm != null) Area.Grid else Area.Categories) }
+
+    // The category's films. Moving through the categories waits a moment, so passing one doesn't load it.
+    var films by remember { mutableStateOf<List<Film>?>(null) }
+    var gridPick by remember { mutableIntStateOf(0) }
+    var placed by remember { mutableStateOf(startFilm == null) }
+    LaunchedEffect(catId) {
+        if (catId == null) return@LaunchedEffect
+        val ready = if (catId == CONTINUE) resume.map { it.film } else library.cached(catId)
+        if (ready != null) films = ready
+        else {
+            films = null
+            delay(300)
+            films = runCatching { library.films(catId) }.getOrDefault(emptyList())
+        }
+        if (!placed) { gridPick = films.orEmpty().indexOfFirst { it.id == startFilm }.coerceAtLeast(0); placed = true }
+    }
+    val list = films.orEmpty()
+    if (gridPick > list.lastIndex) gridPick = list.lastIndex.coerceAtLeast(0)
+    val focused = if (area == Area.Grid) list.getOrNull(gridPick) else list.firstOrNull()
+
+    // The focused film's plot, once focus has stayed on it for a moment.
+    var info by remember { mutableStateOf<FilmInfo?>(null) }
+    LaunchedEffect(focused?.id) {
+        info = null
+        val f = focused ?: return@LaunchedEffect
+        delay(500)
+        info = runCatching { library.info(f) }.getOrNull()
+    }
+
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { repeat(10) { withFrameNanos { }; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect } }
+    BackHandler { if (area == Area.Grid) area = Area.Categories else onBack() }
+
+    Row(
+        Modifier.fillMaxSize().background(Palette.bg).focusRequester(focus)
+            .onKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when (area) {
+                    Area.Categories -> when (e.key) {
+                        Key.DirectionUp -> { if (catPick > 0) { catPick--; gridPick = 0 }; true }
+                        Key.DirectionDown -> { if (catPick < groups.lastIndex) { catPick++; gridPick = 0 }; true }
+                        Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (list.isNotEmpty()) area = Area.Grid; true }
+                        Key.DirectionLeft -> { onBack(); true }
+                        else -> false
+                    }
+                    Area.Grid -> when (e.key) {
+                        Key.DirectionLeft -> { if (gridPick % COLS == 0) area = Area.Categories else gridPick--; true }
+                        Key.DirectionRight -> { if (gridPick % COLS < COLS - 1 && gridPick < list.lastIndex) gridPick++; true }
+                        Key.DirectionUp -> { if (gridPick >= COLS) gridPick -= COLS; true }
+                        // Down from a row with nothing straight below goes to the last film.
+                        Key.DirectionDown -> { if (gridPick / COLS < list.lastIndex / COLS) gridPick = (gridPick + COLS).coerceAtMost(list.lastIndex); true }
+                        Key.ChannelUp, Key.PageUp -> { gridPick = (gridPick - 2 * COLS).coerceAtLeast(gridPick % COLS); true }
+                        Key.ChannelDown, Key.PageDown -> { gridPick = (gridPick + 2 * COLS).coerceAtMost(list.lastIndex); true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { list.getOrNull(gridPick)?.let { f -> onOpen(f, catId ?: "") }; true }
+                        else -> false
+                    }
+                }
+            }
+            .focusable(),
+    ) {
+        FilmCategories(groups, catPick, focused = area == Area.Categories)
+        Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
+        Column(Modifier.weight(1f).fillMaxHeight().padding(start = 28.dp, top = 20.dp, end = 28.dp)) {
+            FilmHeadline(focused, info)
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(groups.getOrNull(catPick)?.name.orEmpty(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Spacer(Modifier.width(10.dp))
+                if (films != null) Text("${list.size} film${if (list.size == 1) "" else "s"}", fontSize = 13.sp, color = Palette.dim)
+            }
+            Spacer(Modifier.height(10.dp))
+            when {
+                failed -> Note("Couldn't load the films. Check the TV's internet connection.")
+                cats != null && groups.isEmpty() -> Note("No films on this TV.")
+                films == null -> Note("Loading…")
+                list.isEmpty() -> Note("No films in this category.")
+                else -> PosterGrid(list, gridPick, area == Area.Grid, resumeById.mapValues { (_, p) -> p.fraction }, watched)
+            }
+        }
+    }
+}
+
+private val app.tvtender.tv.data.FilmProgress.fraction: Float
+    get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+
+@Composable
+private fun Note(text: String) {
+    Text(text, fontSize = 16.sp, color = Palette.muted, modifier = Modifier.padding(top = 24.dp))
+}
+
+@Composable
+private fun FilmCategories(groups: List<Category>, pick: Int, focused: Boolean) {
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = (pick - 3).coerceAtLeast(0))
+    LaunchedEffect(pick) {
+        val first = list.firstVisibleItemIndex
+        val visible = list.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+        if (pick < first + 1 || pick > first + visible - 2) list.animateScrollToItem((pick - 3).coerceAtLeast(0))
+    }
+    Column(Modifier.width(259.dp).fillMaxHeight().padding(top = 28.dp, bottom = 16.dp)) {
+        Text("FILMS", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 20.dp))
+        Spacer(Modifier.height(14.dp))
+        LazyColumn(state = list, userScrollEnabled = false) {
+            itemsIndexed(groups, key = { _, g -> g.id }) { i, g ->
+                val on = i == pick && focused
+                Row(
+                    Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 8.dp).clip(RoundedCornerShape(2.dp))
+                        .background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (i == pick) Box(Modifier.size(5.dp).clip(CircleShape).background(if (on) Palette.onHighlight else Palette.accent))
+                    else Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(g.name, fontSize = 16.sp, color = if (on) Palette.onHighlight else Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (g.id == CONTINUE) Text("${g.count}", fontSize = 13.sp, color = if (on) Palette.onHighlightMuted else Palette.dim)
+                }
+            }
+        }
+    }
+}
+
+/** The focused film: title, then year · length · rating · genre, then two lines of plot. */
+@Composable
+private fun FilmHeadline(film: Film?, info: FilmInfo?) {
+    Column(Modifier.fillMaxWidth().height(118.dp)) {
+        if (film == null) return@Column
+        Text(film.name, fontSize = 26.sp, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Text(metaLine(film, info), fontSize = 14.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(6.dp))
+        Text(info?.plot.orEmpty(), fontSize = 14.sp, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
+    }
+}
+
+private fun metaLine(film: Film, info: FilmInfo?): String = listOfNotNull(
+    info?.year ?: film.year,
+    info?.durationSecs?.takeIf { it > 0 }?.let { lengthText(it) },
+    (info?.rating ?: film.rating)?.let { "★ $it" },
+    info?.genre?.takeIf { it.isNotBlank() },
+).joinToString("  ·  ")
+
+fun lengthText(secs: Int): String {
+    val m = secs / 60
+    return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
+}
+
+/** "48:40" or "1:19:20". */
+fun clockText(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+@Composable
+private fun PosterGrid(films: List<Film>, pick: Int, active: Boolean, resume: Map<Int, Float>, watched: Set<Int>) {
+    val state = rememberLazyGridState(initialFirstVisibleItemIndex = (pick / COLS * COLS))
+    // Two rows on screen: keep the focused one in view.
+    LaunchedEffect(pick) {
+        val row = pick / COLS
+        val first = state.firstVisibleItemIndex / COLS
+        if (row < first) state.scrollToItem(row * COLS)
+        else if (row > first + 1) state.scrollToItem((row - 1) * COLS)
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(COLS),
+        state = state,
+        userScrollEnabled = false,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        itemsIndexed(films, key = { _, f -> f.id }) { i, f ->
+            FilmPoster(f, focused = active && i == pick, progress = resume[f.id], watched = f.id in watched)
+        }
+    }
+}
+
+@Composable
+fun FilmPoster(film: Film, focused: Boolean, progress: Float? = null, watched: Boolean = false, poster: String? = film.poster, caption: Boolean = true, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(3.dp)
+    Column(modifier) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(shape).background(Palette.panel2)
+                .border(if (focused) 3.dp else 1.dp, if (focused) Palette.highlight else Palette.border, shape),
+        ) {
+            // The name until the poster arrives (or when there's none).
+            Text(
+                film.name, fontSize = 13.sp, color = Palette.muted, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.Center).padding(8.dp),
+            )
+            if (poster != null) AsyncImage(poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().padding(if (focused) 3.dp else 1.dp))
+            if (watched) Icon(Icons.Filled.CheckCircle, "Watched", Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape), tint = Palette.ok)
+            if (progress != null && progress > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.6f))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Palette.accent))
+            }
+        }
+        if (caption) {
+            Spacer(Modifier.height(5.dp))
+            Text(film.name, fontSize = 12.sp, color = if (focused) Palette.text else Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+// ---------- One film ----------
+
+/** A film's page: backdrop, poster, details, and Play (or Resume / Start over). Back returns to the films. */
+@Composable
+fun FilmDetailsScreen(
+    library: FilmLibrary,
+    progress: FilmProgressStore,
+    film: Film,
+    onPlay: (startMs: Long) -> Unit,
+    onBack: () -> Unit,
+) {
+    var info by remember { mutableStateOf<FilmInfo?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    LaunchedEffect(film.id) { info = runCatching { library.info(film) }.getOrNull(); loaded = true }
+    val saved = remember { progress.get(film.id) }
+    val watched = remember { film.id in progress.watched }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { repeat(10) { withFrameNanos { }; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
+    BackHandler(onBack = onBack)
+
+    Box(Modifier.fillMaxSize().background(Palette.bg)) {
+        info?.backdrop?.let { b ->
+            AsyncImage(b, null, contentScale = ContentScale.Crop, alpha = 0.35f, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Palette.bg, Palette.bg.copy(alpha = 0.85f), Palette.bg.copy(alpha = 0.3f)))))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.bg), startY = 500f)))
+        }
+        Row(Modifier.fillMaxSize().padding(start = 64.dp, top = 56.dp, end = 64.dp)) {
+            FilmPoster(film, focused = false, poster = info?.poster ?: film.poster, caption = false, modifier = Modifier.width(220.dp))
+            Spacer(Modifier.width(40.dp))
+            Column(Modifier.weight(1f)) {
+                Text(film.name, fontSize = 34.sp, color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 40.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(metaLine(film, info), fontSize = 16.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (watched) {
+                        Spacer(Modifier.width(14.dp))
+                        Icon(Icons.Filled.CheckCircle, null, Modifier.size(16.dp), tint = Palette.ok)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Watched", fontSize = 16.sp, color = Palette.muted)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                val plot = info?.plot.orEmpty()
+                if (plot.isNotBlank()) Text(plot, fontSize = 16.sp, color = Palette.text.copy(alpha = 0.85f), lineHeight = 24.sp, maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(680.dp))
+                else if (loaded) Text("No description for this film.", fontSize = 16.sp, color = Palette.muted)
+                Spacer(Modifier.height(12.dp))
+                info?.director?.takeIf { it.isNotBlank() }?.let { Text("Director  $it", fontSize = 14.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                info?.cast?.takeIf { it.isNotBlank() }?.let { Text("Cast  $it", fontSize = 14.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(680.dp)) }
+                Spacer(Modifier.height(28.dp))
+                Row {
+                    if (saved != null) {
+                        TvButton("▶  Resume from ${clockText(saved.positionMs)}", { onPlay(saved.positionMs) }, Modifier.focusRequester(first))
+                        Spacer(Modifier.width(12.dp))
+                        TvButton("Start over", { progress.clear(film.id); onPlay(0) })
+                    } else {
+                        TvButton("▶  Play", { onPlay(0) }, Modifier.focusRequester(first))
+                    }
+                }
+                if (saved != null && saved.durationMs > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(220.dp).height(3.dp).background(Palette.border)) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(saved.fraction).background(Palette.accent))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text("${lengthText(((saved.durationMs - saved.positionMs) / 1000).toInt())} left", fontSize = 13.sp, color = Palette.muted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- Playing a film ----------
+
+private enum class FilmPanel { None, Pick, Audio, Subtitles }
+
+/**
+ * A film playing full screen on the app's one player. OK pauses and plays, Left/Right skip back and forward
+ * (holding goes faster), Down opens audio and subtitles, Back returns to the film's page. Where it got to is
+ * saved every 15 seconds and on the way out, for Resume.
+ */
+@Composable
+fun FilmPlayerScreen(
+    player: ExoPlayer,
+    url: String,
+    film: Film,
+    startMs: Long,
+    onSave: (positionMs: Long, durationMs: Long) -> Unit,
+    onExit: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var pos by remember { mutableLongStateOf(startMs) }
+    var dur by remember { mutableLongStateOf(0L) }
+    var buffered by remember { mutableLongStateOf(0L) }
+    var playing by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    var seekTo by remember { mutableStateOf<Long?>(null) }
+    var showUntil by remember { mutableLongStateOf(System.currentTimeMillis() + 4000) }
+    var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var panel by remember { mutableStateOf(FilmPanel.None) }
+    var stoppedAt by remember { mutableStateOf<Long?>(null) }
+
+    fun save() { if (dur > 0) onSave(player.currentPosition, dur) }
+    fun start(from: Long) {
+        failed = false
+        loading = true
+        scope.launch {
+            player.switchTo(url, force = true)
+            if (from > 0) player.seekTo(from)
+        }
+    }
+
+    LaunchedEffect(url) { player.volume = 1f; start(startMs) }
+    DisposableEffect(player) {
+        val l = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) { failed = true; loading = false }
+            override fun onPlaybackStateChanged(state: Int) {
+                loading = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY) failed = false
+                if (state == Player.STATE_ENDED) {
+                    if (dur > 0) onSave(dur, dur) // watched
+                    onExit()
+                }
+            }
+        }
+        player.addListener(l)
+        onDispose { player.removeListener(l) }
+    }
+    // The clock for the bar, and the saved position.
+    LaunchedEffect(Unit) {
+        var lastSave = System.currentTimeMillis()
+        while (true) {
+            delay(250)
+            clock = System.currentTimeMillis()
+            pos = player.currentPosition
+            dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: dur
+            buffered = player.bufferedPosition
+            playing = player.isPlaying
+            seekTo?.let { t -> if (kotlin.math.abs(pos - t) < 1500 && !loading) seekTo = null }
+            if (clock - lastSave > 15_000 && playing) { save(); lastSave = clock }
+        }
+    }
+    // Home button: save and close the stream; back in the app, carry on from there.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { save(); stoppedAt = player.currentPosition; player.stop() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { stoppedAt?.let { start(it); stoppedAt = null } }
+
+    val tracks = rememberTracks(player)
+    val audio = audioChoices(tracks)
+    val subtitles = subtitleChoices(tracks)
+
+    fun exit() { save(); onExit() }
+    BackHandler { if (panel != FilmPanel.None) panel = if (panel == FilmPanel.Pick) FilmPanel.None else FilmPanel.Pick else exit() }
+
+    fun seekBy(ms: Long) {
+        val from = seekTo ?: pos
+        val to = (from + ms).coerceIn(0, if (dur > 0) dur - 1000 else Long.MAX_VALUE)
+        seekTo = to
+        player.seekTo(to)
+        showUntil = System.currentTimeMillis() + 4000
+    }
+
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(panel) { if (panel == FilmPanel.None) runCatching { focus.requestFocus() } }
+
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).focusRequester(focus)
+            .onPreviewKeyEvent {
+                if (it.key == Key.Menu) { // Android would open its own empty menu on the key-up
+                    if (it.type == KeyEventType.KeyDown && panel == FilmPanel.None && (audio.size > 1 || subtitles.isNotEmpty())) panel = FilmPanel.Pick
+                    return@onPreviewKeyEvent true
+                }
+                false
+            }
+            .onKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown || panel != FilmPanel.None) return@onKeyEvent false
+                // Holding Left or Right skips further each time: 10 s, then 30 s, then a minute.
+                val repeat = e.nativeKeyEvent.repeatCount
+                val step = when { repeat < 4 -> 10_000L; repeat < 12 -> 30_000L; else -> 60_000L }
+                when (e.key) {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause, Key.Spacebar -> {
+                        if (failed) start(seekTo ?: pos)
+                        else if (player.isPlaying) player.pause() else player.play()
+                        showUntil = System.currentTimeMillis() + 4000
+                        true
+                    }
+                    Key.MediaPlay -> { player.play(); true }
+                    Key.MediaPause -> { player.pause(); showUntil = System.currentTimeMillis() + 4000; true }
+                    Key.DirectionLeft, Key.MediaRewind -> { seekBy(-step); true }
+                    Key.DirectionRight, Key.MediaFastForward -> { seekBy(step); true }
+                    Key.DirectionUp, Key.Info -> { showUntil = System.currentTimeMillis() + 4000; true }
+                    Key.DirectionDown -> {
+                        if (audio.size > 1 || subtitles.isNotEmpty()) panel = FilmPanel.Pick else showUntil = System.currentTimeMillis() + 4000
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusable(),
+    ) {
+        VideoSurface(player, Modifier.fillMaxSize())
+        if (panel == FilmPanel.None) LoadingOverlay(loading && !failed, Modifier.fillMaxSize())
+        val paused = !playing && !loading && !failed
+        if (paused && panel == FilmPanel.None && seekTo == null) {
+            Box(Modifier.align(Alignment.Center).size(88.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Pause, "Paused", Modifier.size(48.dp), tint = Color.White)
+            }
+        }
+        if ((paused || failed || clock < showUntil || seekTo != null) && panel == FilmPanel.None) {
+            FilmBar(film, seekTo ?: pos, dur, buffered, failed, hasTracks = audio.size > 1 || subtitles.isNotEmpty(), Modifier.align(Alignment.BottomStart))
+        }
+        when (panel) {
+            FilmPanel.Pick -> TrackPick(
+                audio = audio.takeIf { it.size > 1 }?.firstOrNull { it.selected }?.label ?: if (audio.size > 1) "" else null,
+                subtitles = if (subtitles.isEmpty()) null else subtitles.firstOrNull { it.selected }?.label,
+                onAudio = { panel = FilmPanel.Audio },
+                onSubtitles = { panel = FilmPanel.Subtitles },
+            )
+            FilmPanel.Audio -> TrackOverlay("Audio", audio) { choose(player, C.TRACK_TYPE_AUDIO, it); panel = FilmPanel.None }
+            FilmPanel.Subtitles -> TrackOverlay("Subtitles", subtitles) { choose(player, C.TRACK_TYPE_TEXT, it); panel = FilmPanel.None }
+            FilmPanel.None -> {}
+        }
+    }
+}
+
+@Composable
+private fun FilmBar(film: Film, pos: Long, dur: Long, buffered: Long, failed: Boolean, hasTracks: Boolean, modifier: Modifier) {
+    Box(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))) {
+        Column(Modifier.fillMaxWidth().padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 40.dp)) {
+            Text(film.name, fontSize = 26.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (failed) Text("Couldn't play this film. Press OK to try again.", fontSize = 15.sp, color = Palette.amber)
+            Spacer(Modifier.height(16.dp))
+            Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
+                if (dur > 0) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth((buffered.toFloat() / dur).coerceIn(0f, 1f)).background(Color.White.copy(alpha = 0.4f)))
+                    Box(Modifier.fillMaxHeight().fillMaxWidth((pos.toFloat() / dur).coerceIn(0f, 1f)).background(Palette.accent))
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row {
+                Text(clockText(pos), fontSize = 15.sp, color = Color.White)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "◀ ▶ skip · hold to go faster  ·  OK pause" + if (hasTracks) "  ·  ▼ audio and subtitles" else "",
+                    fontSize = 13.sp, color = Color.White.copy(alpha = 0.6f),
+                )
+                Spacer(Modifier.weight(1f))
+                Text(if (dur > 0) "−${clockText(dur - pos)}" else "", fontSize = 15.sp, color = Color.White)
+            }
+        }
+    }
+}
+
+/** Audio and Subtitles, over the bottom of the film; each opens its list. */
+@Composable
+private fun TrackPick(audio: String?, subtitles: String?, onAudio: () -> Unit, onSubtitles: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { repeat(10) { withFrameNanos { }; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)), contentAlignment = Alignment.BottomStart) {
+        val shape = RoundedCornerShape(6.dp)
+        Column(
+            Modifier.padding(start = 32.dp, bottom = 32.dp).width(320.dp).clip(shape).background(Palette.panel)
+                .border(1.dp, Palette.border, shape).padding(vertical = 16.dp, horizontal = 6.dp),
+        ) {
+            var firstUsed = false
+            if (audio != null) {
+                TvRow(onAudio, Modifier.focusRequester(first).fillMaxWidth()) { f -> Text(if (audio.isBlank()) "Audio" else "Audio · $audio", fontSize = 16.sp, color = onFocus(f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                firstUsed = true
+            }
+            if (subtitles != null) {
+                TvRow(onSubtitles, (if (firstUsed) Modifier else Modifier.focusRequester(first)).fillMaxWidth()) { f ->
+                    Text("Subtitles · $subtitles", fontSize = 16.sp, color = onFocus(f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}

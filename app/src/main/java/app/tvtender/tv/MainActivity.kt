@@ -41,6 +41,9 @@ import app.tvtender.tv.data.SetupResult
 import app.tvtender.tv.data.TvTenderServer
 import app.tvtender.tv.data.Xtream
 import app.tvtender.tv.ui.HomeScreen
+import app.tvtender.tv.ui.FilmsScreen
+import app.tvtender.tv.ui.FilmDetailsScreen
+import app.tvtender.tv.ui.FilmPlayerScreen
 import app.tvtender.tv.ui.Panel
 import app.tvtender.tv.ui.Overlay
 import app.tvtender.tv.ui.Palette
@@ -142,6 +145,10 @@ private sealed interface Screen {
     /** Search from the menu; Back returns to the menu over [category] and [channel]. */
     data class Search(val lineup: Lineup, val category: String, val channel: Int?) : Screen
     data class Failed(val message: String) : Screen
+    /** Films, at [category] and [film] (coming back from a film's page). */
+    data class Films(val lineup: Lineup, val category: String? = null, val film: Int? = null) : Screen
+    data class FilmPage(val lineup: Lineup, val film: app.tvtender.tv.data.Film, val category: String) : Screen
+    data class FilmPlaying(val lineup: Lineup, val film: app.tvtender.tv.data.Film, val category: String, val startMs: Long) : Screen
 }
 
 @Composable
@@ -173,7 +180,12 @@ private fun App(store: LoginStore) {
     // A newer app, checked once a start: offered in Settings, flagged in the home menu.
     var update by remember { mutableStateOf<Updates.Available?>(null) }
     LaunchedEffect(Unit) { update = Updates.check() }
-    LaunchedEffect(screen) { if (screen !is Screen.Playing && screen !is Screen.Home) player.stop() }
+    LaunchedEffect(screen) { if (screen !is Screen.Playing && screen !is Screen.Home && screen !is Screen.FilmPlaying) player.stop() }
+    // Films: the menu offers them when the server sends this TV any film categories.
+    val films = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it) } }
+    val filmProgress = remember(login) { login?.let { app.tvtender.tv.data.FilmProgressStore(context, it.username) } }
+    var hasFilms by remember(login) { mutableStateOf(false) }
+    LaunchedEffect(films) { hasFilms = films != null && runCatching { films.loadCategories().isNotEmpty() }.getOrDefault(false) }
     val toggleFavourite = { ch: Channel ->
         favourites = if (ch.id in favourites) favourites - ch.id else favourites + ch.id
         prefs?.favourites = favourites
@@ -290,6 +302,35 @@ private fun App(store: LoginStore) {
                 onSettings = { screen = Screen.Settings(s.lineup) },
                 onSearch = { cat, ch -> screen = Screen.Search(s.lineup, cat, ch) },
                 updateAvailable = update != null,
+                hasFilms = hasFilms,
+                onFilms = { screen = Screen.Films(s.lineup) },
+            )
+        }
+        is Screen.Films -> {
+            val lib = films ?: return
+            val store = filmProgress ?: return
+            FilmsScreen(
+                lib, store, s.category, s.film,
+                onOpen = { f, cat -> screen = Screen.FilmPage(s.lineup, f, cat) },
+                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
+            )
+        }
+        is Screen.FilmPage -> key(s.film.id) {
+            val lib = films ?: return
+            val store = filmProgress ?: return
+            FilmDetailsScreen(
+                lib, store, s.film,
+                onPlay = { from -> screen = Screen.FilmPlaying(s.lineup, s.film, s.category, from) },
+                onBack = { screen = Screen.Films(s.lineup, s.category, s.film.id) },
+            )
+        }
+        is Screen.FilmPlaying -> key(s.film.id) {
+            val lib = films ?: return
+            val store = filmProgress ?: return
+            FilmPlayerScreen(
+                player, lib.url(s.film), s.film, s.startMs,
+                onSave = { p, d -> store.save(s.film, p, d) },
+                onExit = { screen = Screen.FilmPage(s.lineup, s.film, s.category) },
             )
         }
         is Screen.Settings -> {

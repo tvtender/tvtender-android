@@ -387,7 +387,7 @@ private fun OptionsOverlay(
 
 /** A list of audio or subtitle tracks over the video, the one playing ticked and selected first. */
 @Composable
-private fun TrackOverlay(title: String, choices: List<TrackChoice>, onPick: (TrackChoice) -> Unit) {
+internal fun TrackOverlay(title: String, choices: List<TrackChoice>, onPick: (TrackChoice) -> Unit) {
     val first = remember { FocusRequester() }
     val start = choices.indexOfFirst { it.selected }.coerceAtLeast(0)
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos { }; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
@@ -403,7 +403,7 @@ private fun TrackOverlay(title: String, choices: List<TrackChoice>, onPick: (Tra
                 .padding(vertical = 16.dp, horizontal = 6.dp),
         ) {
             Text(title.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(start = 14.dp, bottom = 10.dp))
-            if (choices.isEmpty()) Text("Nothing to choose on this channel.", fontSize = 15.sp, color = Palette.muted, modifier = Modifier.padding(start = 14.dp))
+            if (choices.isEmpty()) Text("Nothing to choose here.", fontSize = 15.sp, color = Palette.muted, modifier = Modifier.padding(start = 14.dp))
             choices.forEachIndexed { i, c ->
                 TvRow({ onPick(c) }, (if (i == start) Modifier.focusRequester(first) else Modifier).fillMaxWidth()) { focused ->
                     Text(c.label, fontSize = 16.sp, color = onFocus(focused), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
