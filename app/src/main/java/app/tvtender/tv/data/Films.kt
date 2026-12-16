@@ -320,7 +320,9 @@ class FilmProgressStore(context: Context, username: String) : VodShelf {
     val watched: Set<Int> get() = prefs.getStringSet("watched", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
 
     /** Newest first. */
-    override fun continueWatching(): List<FilmProgress> = all().values.sortedByDescending { it.at }
+    // Names saved before titles were tidied are tidied here too.
+    override fun continueWatching(): List<FilmProgress> =
+        all().values.sortedByDescending { it.at }.map { it.copy(film = it.film.copy(name = Titles.clean(it.film.name).first)) }
 
     fun save(film: Film, positionMs: Long, durationMs: Long) {
         val map = all().toMutableMap()
@@ -362,7 +364,7 @@ class SeriesProgressStore(context: Context, username: String) : VodShelf {
 
     /** The series, newest first; a part-watched episode's progress shows on the series' poster. */
     override fun continueWatching(): List<FilmProgress> = all().sortedByDescending { it.at }.mapNotNull { p ->
-        p.series?.let { s -> p.copy(film = s, positionMs = if (p.finished) 0 else p.positionMs) }
+        p.series?.let { s -> p.copy(film = s.copy(name = Titles.clean(s.name).first), positionMs = if (p.finished) 0 else p.positionMs) }
     }
 
     fun save(show: Film, ep: Episode, positionMs: Long, durationMs: Long, isLast: Boolean) {
