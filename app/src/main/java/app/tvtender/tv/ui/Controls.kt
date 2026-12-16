@@ -82,8 +82,17 @@ fun TvButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
 @Composable
 fun ChannelLogo(ch: Channel, modifier: Modifier) {
     val shape = RoundedCornerShape(2.dp)
-    Box(modifier.clip(shape).border(1.dp, Palette.border, shape).padding(2.dp), contentAlignment = Alignment.Center) {
+    // Settings → Appearance → Logo background: a tile behind logos that are hard to see on the dark screen.
+    val (tile, frame, letters) = when (app.tvtender.tv.data.AppTheme.logoBackground) {
+        app.tvtender.tv.data.AppTheme.LogoBackground.Default -> Triple(Color.Transparent, Palette.border, Palette.muted)
+        app.tvtender.tv.data.AppTheme.LogoBackground.Light -> Triple(LOGO_LIGHT, LOGO_LIGHT, Color(0xFF4C5C6D))
+        app.tvtender.tv.data.AppTheme.LogoBackground.Dark -> Triple(Color.Black, Palette.border, Palette.muted)
+    }
+    Box(modifier.clip(shape).background(tile).border(1.dp, frame, shape).padding(2.dp), contentAlignment = Alignment.Center) {
         if (ch.logo != null) AsyncImage(ch.logo, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-        else Text(ch.name.take(3).uppercase(), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Palette.muted, maxLines = 1)
+        else Text(ch.name.take(3).uppercase(), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = letters, maxLines = 1)
     }
 }
+
+/** Light logo tiles: a soft off-white rather than pure white, so a row of them doesn't glare. */
+private val LOGO_LIGHT = Color(0xFFDDE3EA)

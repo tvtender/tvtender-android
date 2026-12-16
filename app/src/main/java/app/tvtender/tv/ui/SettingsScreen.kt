@@ -197,7 +197,7 @@ private fun AboutSection(
     }
 }
 
-/** Appearance: dark or black background, text size and the accent colour. Changes show at once, on every screen. */
+/** Appearance: dark or black background, text size, logo background and the accent colour. Changes show at once, on every screen. */
 @Composable
 private fun AppearanceSection(focus: FocusRequester) {
     val context = LocalContext.current
@@ -218,6 +218,16 @@ private fun AppearanceSection(focus: FocusRequester) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         AppTheme.TextSize.entries.forEach { t ->
             ChoiceButton(t.label, t == AppTheme.textSize, null, { AppTheme.setTextSize(context, t) })
+        }
+    }
+    Spacer(Modifier.height(36.dp))
+    Text("Logo background", fontSize = 18.sp, color = Palette.text)
+    Spacer(Modifier.height(4.dp))
+    Text("A light or dark tile behind channel logos, for logos that are hard to see.", fontSize = 14.sp, color = Palette.muted)
+    Spacer(Modifier.height(14.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        AppTheme.LogoBackground.entries.forEach { b ->
+            ChoiceButton(b.label, b == AppTheme.logoBackground, null, { AppTheme.setLogoBackground(context, b) })
         }
     }
     Spacer(Modifier.height(36.dp))
