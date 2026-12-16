@@ -87,6 +87,12 @@ class MainActivity : ComponentActivity() {
                     )
                     // A stream address that never answers: the player stays loading.
                     "player-loading" -> DemoPlayer(filesDir, Overlay.None, stuck = true)
+                    // MOCK films & series screens (ui/VodMock.kt), for screenshots only.
+                    "vod-menu" -> app.tvtender.tv.ui.MockVodMenu()
+                    "films" -> app.tvtender.tv.ui.MockFilmsBrowse()
+                    "film" -> app.tvtender.tv.ui.MockFilmDetails()
+                    "series" -> app.tvtender.tv.ui.MockSeriesDetails()
+                    "vod-player" -> app.tvtender.tv.ui.MockVodPlayer()
                     "failed" -> Message(
                         "Couldn't load the channels from http://tv.example.com. Check the TV's internet connection.",
                         action = "Try again", second = "Set up this TV again",
