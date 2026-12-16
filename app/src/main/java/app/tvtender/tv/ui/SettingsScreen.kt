@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.tv.material3.Text
+import app.tvtender.tv.data.StartOnBoot
 import app.tvtender.tv.data.Updates
 import kotlinx.coroutines.launch
 
@@ -50,8 +51,17 @@ fun SettingsScreen(
     var confirm by remember { mutableStateOf(confirming) }
     val first = remember { FocusRequester() }
     val updateFocus = remember { FocusRequester() }
-    // An update waiting gets focus first: it's usually why someone opened Settings.
-    LaunchedEffect(confirm) { runCatching { if (update != null && !confirm) updateFocus.requestFocus() else first.requestFocus() } }
+    val bootFocus = remember { FocusRequester() }
+    // An update waiting gets focus first: it's usually why someone opened Settings. Otherwise the top button.
+    LaunchedEffect(confirm) {
+        runCatching {
+            when {
+                confirm -> first.requestFocus()
+                update != null -> updateFocus.requestFocus()
+                else -> bootFocus.requestFocus()
+            }
+        }
+    }
     BackHandler { if (confirm) confirm = false else onBack() }
 
     Column(Modifier.fillMaxSize().background(Palette.bg).padding(horizontal = 56.dp, vertical = 40.dp)) {
@@ -67,6 +77,10 @@ fun SettingsScreen(
         if (update != null) {
             Spacer(Modifier.height(24.dp))
             UpdateSection(update, updateFocus)
+        }
+        if (!confirm) {
+            Spacer(Modifier.height(24.dp))
+            StartOnBootSection(bootFocus)
         }
         Spacer(Modifier.height(28.dp))
         if (!confirm) {
@@ -153,6 +167,47 @@ private fun UpdateSection(update: Updates.Available, focus: FocusRequester) {
         UpdateStep.Installing -> "Installing…" to {}
         is UpdateStep.Problem -> "Try again" to ::start
         UpdateStep.Offered -> "Install update" to ::start
+    }
+    TvButton(button.first, button.second, Modifier.focusRequester(focus))
+}
+
+/**
+ * "Open when the box turns on", off by default. Switching it on the first time also needs Android's "display over
+ * other apps" allowed for TV Tender (Android won't let an app open itself at start-up otherwise): the button then
+ * opens that setting, and coming back with it allowed switches this on.
+ */
+@Composable
+private fun StartOnBootSection(focus: FocusRequester) {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(StartOnBoot.isOn(context) && StartOnBoot.mayOpen(context)) }
+    var asking by remember { mutableStateOf(false) }
+    fun turnOn() {
+        if (!StartOnBoot.mayOpen(context)) { asking = true; return }
+        StartOnBoot.set(context, true); on = true; asking = false
+    }
+    fun turnOff() { StartOnBoot.set(context, false); on = false; asking = false }
+    // Back from Android's setting: switch on if it was allowed.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (asking && StartOnBoot.mayOpen(context)) turnOn() }
+
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text("Open when the TV turns on", fontSize = 18.sp, color = Palette.text)
+        Spacer(Modifier.width(12.dp))
+        Text(if (on) "ON" else "OFF", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, color = if (on) Palette.accent else Palette.dim)
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        when {
+            asking -> "First, allow TV Tender to display over other apps: in the screen that opens, find TV Tender, switch it on, then press Back."
+            on -> "When the box starts up, TV Tender opens by itself instead of the home screen."
+            else -> "TV Tender can open by itself when the box starts up, instead of the home screen."
+        },
+        fontSize = 14.sp, color = Palette.muted,
+    )
+    Spacer(Modifier.height(14.dp))
+    val button: Pair<String, () -> Unit> = when {
+        asking -> "Open the setting" to { StartOnBoot.openPermissionSetting(context) }
+        on -> "Turn off" to ::turnOff
+        else -> "Turn on" to ::turnOn
     }
     TvButton(button.first, button.second, Modifier.focusRequester(focus))
 }
