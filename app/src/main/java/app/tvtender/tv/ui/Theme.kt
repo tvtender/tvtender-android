@@ -7,7 +7,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 
 // TV Tender's blue and amber on a cool near-black; flat surfaces, hairlines, one pale highlight.
-// Settings → Themes picks the background (dark or black) and the accent colour: the colours below read
+// Settings → Appearance picks the background (dark or black) and the accent colour: the colours below read
 // AppTheme's Compose state, so a change repaints every screen at once.
 object Palette {
     private val black get() = AppTheme.background == AppTheme.Background.Black

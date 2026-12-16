@@ -7,7 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
 /**
- * Settings → Themes: the background and the accent colour. Compose state, read by the Palette, so a change shows
+ * Settings → Appearance: the background and the accent colour. Compose state, read by the Palette, so a change shows
  * on every screen at once. [load] runs when the app starts.
  */
 object AppTheme {

@@ -62,13 +62,13 @@ import app.tvtender.tv.data.Updates
 import kotlinx.coroutines.launch
 
 /** Settings' pages, in the order of the list on the left. */
-private enum class Category(val label: String) { General("General"), Guide("Guide"), Themes("Themes"), About("About") }
+private enum class Category(val label: String) { General("General"), Guide("Guide"), Appearance("Appearance"), About("About") }
 
 /**
  * Settings: categories down the left, the chosen one's settings on the right (like the guide's groups). Up/Down in
  * the list shows each page as you go; Right or OK goes into it, Left or Back comes back to the list, Back again
  * closes Settings. An update waiting opens on About with its button ready, since that's usually why someone came.
- * [startCategory] ("general", "guide", "themes", "about") is for screenshots.
+ * [startCategory] ("general", "guide", "appearance", "about") is for screenshots.
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class) // focusProperties.enter
 @Composable
@@ -152,7 +152,7 @@ fun SettingsScreen(
             when (cat) {
                 Category.General -> StartOnBootSection(paneFocus)
                 Category.Guide -> GuideNamesSection(paneFocus)
-                Category.Themes -> ThemesSection(paneFocus)
+                Category.Appearance -> AppearanceSection(paneFocus)
                 Category.About -> AboutSection(tvName, server, version, update, confirm, { confirm = it }, onSetUpAgain, paneFocus)
             }
         }
@@ -197,9 +197,9 @@ private fun AboutSection(
     }
 }
 
-/** Themes: dark or black background, and the accent colour. Changes show at once, on every screen. */
+/** Appearance: dark or black background, and the accent colour. Changes show at once, on every screen. */
 @Composable
-private fun ThemesSection(focus: FocusRequester) {
+private fun AppearanceSection(focus: FocusRequester) {
     val context = LocalContext.current
     Text("Background", fontSize = 18.sp, color = Palette.text)
     Spacer(Modifier.height(4.dp))
