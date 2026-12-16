@@ -30,10 +30,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
+import app.tvtender.tv.data.Speed
 import app.tvtender.tv.data.USER_AGENT
 import app.tvtender.tv.data.http
 import kotlinx.coroutines.delay
@@ -64,6 +66,9 @@ private val videoHttp = http.newBuilder()
         override fun callStart(call: Call) { VideoCalls.add(call) }
         override fun callEnd(call: Call) { VideoCalls.remove(call) }
         override fun callFailed(call: Call, ioe: IOException) { VideoCalls.remove(call) }
+        override fun responseHeadersEnd(call: Call, response: okhttp3.Response) {
+            Speed.switchStep(if (response.isRedirect) "TV Tender answered (redirect)" else "provider answered ${response.code}")
+        }
     })
     .build()
 
@@ -80,10 +85,33 @@ fun tvPlayer(context: Context): ExoPlayer {
             return super.getRetryDelayMsFor(info)
         }
     }
+    // Starts once 1 s of video is in (ExoPlayer's default waits for 2.5 s, which on a live stream arriving in
+    // real time is a still picture for a second or two on every channel change). After a stall it waits for
+    // 3 s, so a shaky stream doesn't stop and start again straight away.
+    val buffering = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+            DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+            1_000,
+            3_000,
+        )
+        .build()
     return ExoPlayer.Builder(context)
+        .setLoadControl(buffering)
         .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)).setLoadErrorHandlingPolicy(errors))
         .build()
-        .apply { playWhenReady = true }
+        .apply {
+            playWhenReady = true
+            addListener(object : Player.Listener {
+                private var playing = false
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_READY) { playing = true; Speed.switchDone("playing (moving picture)") }
+                    if (state == Player.STATE_BUFFERING && playing) Speed.log("stalled: waiting for more video")
+                    if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) playing = false
+                }
+                override fun onRenderedFirstFrame() { Speed.switchStep("first still picture") }
+            })
+        }
 }
 
 /** Video surface that never takes focus: the remote's keys stay with the Compose screen. */
@@ -127,12 +155,15 @@ fun ChannelPreview(player: ExoPlayer, url: String?, modifier: Modifier, settleMs
     var inBackground by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { inBackground = true; player.stop() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (inBackground) { inBackground = false; resumed++ } }
+    // The first channel shown starts at once; after that, a pause so scrolling doesn't open every channel.
+    var first by remember { mutableStateOf(true) }
     LaunchedEffect(url, resumed) {
-        if (url != null && player.isOn(url)) return@LaunchedEffect
+        if (url != null && player.isOn(url)) { first = false; return@LaunchedEffect }
         player.stop() // the old channel goes at once, the new one after a pause
         failed = false
         if (url == null) return@LaunchedEffect
-        delay(settleMs)
+        if (!first) delay(settleMs)
+        first = false
         player.switchTo(url)
     }
     Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
@@ -158,7 +189,9 @@ fun Player.playUrl(url: String) {
  */
 suspend fun Player.switchTo(url: String, force: Boolean = false) {
     if (!force && isOn(url)) return
+    Speed.switchStarted()
     stop()
     withTimeoutOrNull(2000) { VideoCalls.open.first { it == 0 } }
+    Speed.switchStep("old stream closed")
     playUrl(url)
 }

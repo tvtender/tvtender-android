@@ -1,6 +1,7 @@
 package app.tvtender.tv.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -35,11 +36,15 @@ class Xtream(private val login: SavedLogin) {
 
     /** Categories with their channels, in the order the server gives them. */
     suspend fun load(): Pair<List<Category>, List<Channel>> = withContext(Dispatchers.IO) {
-        val auth = api(null) as? JsonObject
+        // The three requests at once rather than one after another: over the internet each one waits on the network.
+        val authReq = async { Speed.timed("login check") { api(null) } }
+        val catsReq = async { Speed.timed("groups") { api("get_live_categories") } }
+        val streamsReq = async { Speed.timed("channels") { api("get_live_streams") } }
+        val auth = authReq.await() as? JsonObject
         val ok = (auth?.get("user_info") as? JsonObject)?.get("auth")?.str() == "1"
         if (!ok) throw LoginRefused()
-        val cats = (api("get_live_categories") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-        val streams = (api("get_live_streams") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val cats = (catsReq.await() as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val streams = (streamsReq.await() as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         val channels = streams.mapIndexedNotNull { i, s ->
             val id = s["stream_id"]?.str()?.toIntOrNull() ?: return@mapIndexedNotNull null
             Channel(

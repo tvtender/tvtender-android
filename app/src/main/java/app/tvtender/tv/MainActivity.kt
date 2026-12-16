@@ -29,10 +29,12 @@ import app.tvtender.tv.data.Channel
 import app.tvtender.tv.data.Demo
 import app.tvtender.tv.data.Discovery
 import app.tvtender.tv.data.GuideCache
+import app.tvtender.tv.data.Speed
 import app.tvtender.tv.data.TvPrefs
 import app.tvtender.tv.data.Updates
 import app.tvtender.tv.data.FoundServer
 import app.tvtender.tv.data.FullGuide
+import app.tvtender.tv.data.LineupCache
 import app.tvtender.tv.data.LoginRefused
 import app.tvtender.tv.data.LoginStore
 import app.tvtender.tv.data.SetupResult
@@ -54,6 +56,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Speed.sinceStart("screen created")
         // Screenshots of single screens with made-up data:
         // `adb shell am start -n app.tvtender.tv/.MainActivity --es screen home` (or setup-found, setup-typed, setup-error).
         val screen = intent.getStringExtra("screen")
@@ -159,25 +162,42 @@ private fun App(store: LoginStore) {
         }
     }
 
-    // Channel list for the saved login.
+    // Channel list for the saved login. The copy saved last time shows at once; a fresh one loads behind it
+    // and replaces it if anything changed (without one, the screen waits for it).
     LaunchedEffect(login, reload) {
         val l = login ?: return@LaunchedEffect
-        screen = Screen.Loading
-        screen = try {
+        val cache = LineupCache(context, l.username)
+        // Turning the TV on goes straight back to the channel last watched.
+        fun first(lineup: Lineup): Screen {
+            val last = lineup.channels.firstOrNull { it.id == prefs?.lastChannel }
+            return if (last != null && reload == 0) playOwnGroup(lineup, last) else Screen.Home(lineup)
+        }
+        val saved = cache.read()?.let { (c, ch) -> Lineup(c, ch) }
+        if (saved != null) {
+            Speed.sinceStart("saved channels shown (${saved.channels.size})")
+            fullGuide?.start(saved.channels.mapNotNull { it.epgId }.toSet())
+            screen = first(saved)
+        } else {
+            screen = Screen.Loading
+        }
+        try {
+            Speed.sinceStart("loading channels")
             val (cats, chans) = Xtream(l).load()
-            val lineup = Lineup(cats, chans)
+            Speed.sinceStart("channels loaded (${chans.size})")
+            val fresh = Lineup(cats, chans)
+            cache.write(cats, chans)
             fullGuide?.start(chans.mapNotNull { it.epgId }.toSet())
-            // Turning the TV on goes straight back to the channel last watched.
-            val last = chans.firstOrNull { it.id == prefs?.lastChannel }
-            if (last != null && reload == 0) Screen.Playing(lineup, chans.filter { it.categoryId == last.categoryId }, last, last.categoryId)
-            else Screen.Home(lineup)
+            if (saved == null) screen = first(fresh)
+            else if (fresh != saved) screen = screen.withLineup(fresh)
         } catch (e: LoginRefused) {
             store.clear()
             login = null
             setupError = "This TV's login no longer works. Ask the person who runs TV Tender for you for a new setup code."
-            Screen.Setup
+            screen = Screen.Setup
         } catch (e: Exception) {
-            Screen.Failed("Couldn't load the channels from ${l.server}. Check the TV's internet connection.")
+            // With a saved list the TV carries on with it (the guide and channels still work if only the server is down).
+            if (saved == null) screen = Screen.Failed("Couldn't load the channels from ${l.server}. Check the TV's internet connection.")
+            else Speed.log("fresh channel list failed: ${e.javaClass.simpleName}; using the saved one")
         }
     }
 
@@ -222,7 +242,8 @@ private fun App(store: LoginStore) {
             setupError = null
             screen = Screen.Setup
         }
-        is Screen.Home -> key(s) {
+        // Keyed without the lineup, so a fresh channel list arriving keeps the selection where it is.
+        is Screen.Home -> key(s.category, s.channel, s.panel) {
             val l = login ?: return
             val x = remember(l) { Xtream(l) }
             HomeScreen(
@@ -270,7 +291,7 @@ private fun App(store: LoginStore) {
             onGuide = { ch -> screen = Screen.Home(s.lineup, ch.categoryId, ch.id) },
             onBack = { screen = Screen.Home(s.lineup, s.category, s.channel, Panel.Menu) },
         )
-        is Screen.Playing -> key(s) {
+        is Screen.Playing -> key(s.channel.id, s.category) {
             val l = login ?: return
             val x = remember(l) { Xtream(l) }
             PlayerScreen(
@@ -290,6 +311,15 @@ private fun App(store: LoginStore) {
             )
         }
     }
+}
+
+/** The same screen with a fresh channel list. The player keeps its Up/Down list until the next change. */
+private fun Screen.withLineup(l: Lineup): Screen = when (this) {
+    is Screen.Home -> copy(lineup = l)
+    is Screen.Playing -> copy(lineup = l)
+    is Screen.Settings -> copy(lineup = l)
+    is Screen.Search -> copy(lineup = l)
+    else -> this
 }
 
 /** Plays [ch] with Up/Down moving through its own group. */
