@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
         // `adb shell am start -n app.tvtender.tv/.MainActivity --es screen home` (or setup-found, setup-typed, setup-error).
         if (BuildConfig.TEST_LOGIN) takeTestLogin()
         app.tvtender.tv.data.GuideLook.load(this)
+        app.tvtender.tv.data.AppTheme.load(this)
         val screen = intent.getStringExtra("screen")
         setContent {
             TvTenderTheme {
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             "Living room", "tv.example.com", appVersion(this), confirming = screen == "settings-confirm",
                             update = if (screen == "settings-update") Updates.Available("0.2.0", "", "") else null,
+                            startCategory = intent.getStringExtra("cat"),
                         )
                     "home", "home-groups", "home-menu" -> DemoHome(
                         filesDir,
