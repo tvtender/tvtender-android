@@ -68,6 +68,8 @@ data class Episode(
     val ext: String = "mp4",
     val plot: String = "",
     val durationSecs: Int = 0,
+    /** A still from the episode, when the provider has one. */
+    val image: String? = null,
 )
 
 /** A series' details and all its episodes, in order. */
@@ -112,7 +114,7 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
         val list = (get(kind.categoriesAction) as? JsonArray).orEmpty().mapNotNull { e ->
             val o = e as? JsonObject ?: return@mapNotNull null
             val id = o["category_id"].str() ?: return@mapNotNull null
-            Category(id, o["category_name"].str().orEmpty(), 0)
+            Category(id, Titles.category(o["category_name"].str().orEmpty()), 0)
         }
         categories = list
         list
@@ -167,7 +169,8 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
             }
         }
         r.endObject()
-        return id?.let { Film(it, name.trim(), poster, rating.cleanRating(), year?.takeIf { it.isNotBlank() } ?: yearIn(name), ext, categoryId) }
+        val (clean, nameYear) = Titles.clean(name)
+        return id?.let { Film(it, clean, poster, rating.cleanRating(), year?.takeIf { it.isNotBlank() } ?: nameYear, ext, categoryId) }
     }
 
     /** The details page's information, or null when the server has none (a hidden or removed film). */
@@ -201,6 +204,7 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
                 ext = x["container_extension"].str() ?: "mp4",
                 plot = (ei?.get("plot").str() ?: ei?.get("overview").str()).orEmpty().trim(),
                 durationSecs = ei?.get("duration_secs").str()?.toDoubleOrNull()?.toInt() ?: durationOf(ei?.get("duration").str()),
+                image = (ei?.get("movie_image").str() ?: ei?.get("cover_big").str() ?: ei?.get("still_path").str())?.takeIf { it.startsWith("http") },
             )
         }
         // Providers send {"1": [...], "2": [...]} or, now and then, [[...], [...]].
@@ -264,8 +268,6 @@ private fun String?.cleanRating(): String? {
     return if (d % 1.0 == 0.0) d.toInt().toString() else "%.1f".format(java.util.Locale.US, d)
 }
 
-private val YEAR = Regex("""\((\d{4})\)\s*$""")
-private fun yearIn(name: String): String? = YEAR.find(name)?.groupValues?.get(1)
 
 /** "01:52:30" or "112 min" → seconds. */
 private fun durationOf(s: String?): Int {

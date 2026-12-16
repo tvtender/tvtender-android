@@ -223,17 +223,29 @@ private fun EpisodeList(episodes: List<Episode>, pick: Int, active: Boolean, wat
         itemsIndexed(episodes, key = { _, e -> e.id }) { i, e ->
             val on = active && i == pick
             val here = i == pick
+            // The picked episode opens up: its still (when there is one) and its plot.
+            val still = if (here) e.image else null
             Row(
-                Modifier.fillMaxWidth().height(if (here && e.plot.isNotBlank()) 72.dp else 48.dp).clip(RoundedCornerShape(2.dp))
+                Modifier.fillMaxWidth().height(if (still != null) 104.dp else if (here && e.plot.isNotBlank()) 72.dp else 48.dp).clip(RoundedCornerShape(2.dp))
                     .background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("${e.number}", fontSize = 16.sp, color = if (on) Palette.onHighlightMuted else Palette.dim, modifier = Modifier.width(40.dp))
+                if (still != null) {
+                    AsyncImage(
+                        still, null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(156.dp).height(88.dp).clip(RoundedCornerShape(2.dp)).background(Palette.panel2),
+                    )
+                    Spacer(Modifier.width(18.dp))
+                }
                 Column(Modifier.weight(1f)) {
                     Text(e.title, fontSize = 16.sp, color = onFocus(on), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (here && e.plot.isNotBlank()) {
                         Spacer(Modifier.height(3.dp))
-                        Text(e.plot, fontSize = 13.sp, color = if (on) Palette.onHighlightMuted else Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            e.plot, fontSize = 13.sp, color = if (on) Palette.onHighlightMuted else Palette.muted,
+                            maxLines = if (still != null) 2 else 1, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp,
+                        )
                     }
                 }
                 if (e.id == partId && partFraction > 0f) {
