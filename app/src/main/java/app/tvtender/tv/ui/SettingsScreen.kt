@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.tv.material3.Text
+import app.tvtender.tv.data.GuideLook
 import app.tvtender.tv.data.StartOnBoot
 import app.tvtender.tv.data.Updates
 import kotlinx.coroutines.launch
@@ -64,7 +67,8 @@ fun SettingsScreen(
     }
     BackHandler { if (confirm) confirm = false else onBack() }
 
-    Column(Modifier.fillMaxSize().background(Palette.bg).padding(horizontal = 56.dp, vertical = 40.dp)) {
+    // Scrolls: with an update offered it's taller than the screen. Focus moving down brings each button into view.
+    Column(Modifier.fillMaxSize().background(Palette.bg).verticalScroll(rememberScrollState()).padding(horizontal = 56.dp, vertical = 40.dp)) {
         Text("SETTINGS", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp)
         Spacer(Modifier.height(6.dp))
         Text("This TV", fontSize = 28.sp, color = Palette.text)
@@ -81,6 +85,10 @@ fun SettingsScreen(
         if (!confirm) {
             Spacer(Modifier.height(24.dp))
             StartOnBootSection(bootFocus)
+            Spacer(Modifier.height(36.dp))
+            Text("GUIDE", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp)
+            Spacer(Modifier.height(12.dp))
+            GuideNamesSection()
         }
         Spacer(Modifier.height(28.dp))
         if (!confirm) {
@@ -210,4 +218,24 @@ private fun StartOnBootSection(focus: FocusRequester) {
         else -> "Turn on" to ::turnOn
     }
     TvButton(button.first, button.second, Modifier.focusRequester(focus))
+}
+
+/** Settings → Guide: channel names on one line (cut short when long) or two smaller lines. */
+@Composable
+private fun GuideNamesSection() {
+    val context = LocalContext.current
+    val two = GuideLook.twoLineNames
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text("Channel names", fontSize = 18.sp, color = Palette.text)
+        Spacer(Modifier.width(12.dp))
+        Text(if (two) "TWO LINES" else "ONE LINE", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, color = Palette.accent)
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        if (two) "Long channel names wrap onto a second line, in slightly smaller text."
+        else "Long channel names are cut short to fit one line. Two lines shows more of each name.",
+        fontSize = 14.sp, color = Palette.muted,
+    )
+    Spacer(Modifier.height(14.dp))
+    TvButton(if (two) "Use one line" else "Use two lines", { GuideLook.setTwoLineNames(context, !two) })
 }

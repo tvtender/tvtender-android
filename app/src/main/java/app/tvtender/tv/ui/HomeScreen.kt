@@ -63,6 +63,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.exoplayer.ExoPlayer
@@ -475,9 +476,12 @@ private fun GuideRow(
                 Text("${ch.number}", fontSize = 14.sp, color = Palette.dim, maxLines = 1, modifier = Modifier.width(36.dp))
                 ChannelLogo(ch, Modifier.size(width = 40.dp, height = 24.dp))
                 Spacer(Modifier.width(10.dp))
+                // Settings → Guide: long names can wrap onto a second, smaller line to stay readable.
+                val twoLines = app.tvtender.tv.data.GuideLook.twoLineNames
                 Text(
-                    ch.name, fontSize = 16.sp, color = if (playing) Palette.accent else Palette.text,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    ch.name, fontSize = if (twoLines) 13.sp else 16.sp, lineHeight = if (twoLines) 15.sp else TextUnit.Unspecified,
+                    color = if (playing) Palette.accent else Palette.text,
+                    maxLines = if (twoLines) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 if (favourite) { Spacer(Modifier.width(6.dp)); Text("★", fontSize = 12.sp, color = Palette.amber) }
             }

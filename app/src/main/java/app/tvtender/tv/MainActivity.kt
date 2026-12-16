@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         // Screenshots of single screens with made-up data:
         // `adb shell am start -n app.tvtender.tv/.MainActivity --es screen home` (or setup-found, setup-typed, setup-error).
         if (BuildConfig.TEST_LOGIN) takeTestLogin()
+        app.tvtender.tv.data.GuideLook.load(this)
         val screen = intent.getStringExtra("screen")
         setContent {
             TvTenderTheme {
