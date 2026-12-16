@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -28,7 +29,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -447,6 +455,10 @@ fun FilmPlayerScreen(
     onEnded: () -> Unit = onExit,
     /** The next episode ("S1 E4 · Title"): near the end a countdown offers it, with Play now and Cancel. */
     upNext: String? = null,
+    /** A second line under the title (an episode's "S2 E3 · The Crossing"). */
+    subtitle: String? = null,
+    /** The details line (year, length, rating, genre), loaded when the player opens. */
+    details: suspend () -> String? = { null },
 ) {
     val scope = rememberCoroutineScope()
     var pos by remember { mutableLongStateOf(startMs) }
@@ -464,6 +476,10 @@ fun FilmPlayerScreen(
     var nextAt by remember { mutableStateOf<Long?>(null) }
     var nextCancelled by remember { mutableStateOf(false) }
     var nextChoice by remember { mutableIntStateOf(0) } // 0 Play now, 1 Cancel
+    // The bar's buttons: which one is highlighted, or null while Left and Right skip.
+    var btn by remember { mutableStateOf<Int?>(null) }
+    var meta by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { meta = runCatching { details() }.getOrNull()?.takeIf { it.isNotBlank() } }
 
     fun save() { if (dur > 0) onSave(player.currentPosition, dur) }
     fun goNext() { nextAt = null; if (dur > 0) onSave(dur, dur); onEnded() }
@@ -512,6 +528,8 @@ fun FilmPlayerScreen(
             // The closing seconds of an episode: count down to the next one.
             if (upNext != null && !nextCancelled && nextAt == null && playing && dur > 60_000 && dur - pos <= 12_000) nextAt = clock + 10_000
             nextAt?.let { if (clock >= it) goNext() }
+            // The buttons go away with the bar while the film plays.
+            if (btn != null && playing && clock > showUntil && panel == FilmPanel.None) btn = null
         }
     }
     // Home button: save and close the stream; back in the app, carry on from there.
@@ -523,14 +541,45 @@ fun FilmPlayerScreen(
     val subtitles = subtitleChoices(tracks)
 
     fun exit() { save(); onExit() }
-    BackHandler { if (nextAt != null) cancelNext() else if (panel != FilmPanel.None) panel = if (panel == FilmPanel.Pick) FilmPanel.None else FilmPanel.Pick else exit() }
+    fun wake() { showUntil = System.currentTimeMillis() + 5000 }
+    BackHandler {
+        when {
+            nextAt != null -> cancelNext()
+            panel != FilmPanel.None -> { panel = FilmPanel.None; wake() }
+            btn != null -> { btn = null; showUntil = 0 }
+            else -> exit()
+        }
+    }
+
+    val ctls = listOfNotNull(
+        Ctl.Back, Ctl.PlayPause, Ctl.Fwd,
+        if (upNext != null) Ctl.Next else Ctl.StartOver,
+        Ctl.Subtitles.takeIf { subtitles.isNotEmpty() },
+        Ctl.Audio.takeIf { audio.size > 1 },
+    )
+    fun playPause() {
+        if (failed) start(seekTo ?: pos)
+        else if (player.isPlaying) player.pause() else player.play()
+    }
 
     fun seekBy(ms: Long) {
         val from = seekTo ?: pos
         val to = (from + ms).coerceIn(0, if (dur > 0) dur - 1000 else Long.MAX_VALUE)
         seekTo = to
         player.seekTo(to)
-        showUntil = System.currentTimeMillis() + 4000
+        wake()
+    }
+    fun press(c: Ctl) {
+        when (c) {
+            Ctl.Back -> seekBy(-10_000)
+            Ctl.Fwd -> seekBy(10_000)
+            Ctl.PlayPause -> playPause()
+            Ctl.StartOver -> seekBy(-(seekTo ?: pos))
+            Ctl.Next -> { save(); onEnded() }
+            Ctl.Subtitles -> panel = FilmPanel.Subtitles
+            Ctl.Audio -> panel = FilmPanel.Audio
+        }
+        wake()
     }
 
     val focus = remember { FocusRequester() }
@@ -555,22 +604,24 @@ fun FilmPlayerScreen(
                 // Holding Left or Right skips further each time: 10 s, then 30 s, then a minute.
                 val repeat = e.nativeKeyEvent.repeatCount
                 val step = when { repeat < 4 -> 10_000L; repeat < 12 -> 30_000L; else -> 60_000L }
+                val open = btn?.coerceAtMost(ctls.lastIndex)
+                // The bar's buttons are up: Left and Right move between them, OK presses one.
+                if (open != null) when (e.key) {
+                    Key.DirectionLeft -> { btn = (open - 1).coerceAtLeast(0); wake(); return@onKeyEvent true }
+                    Key.DirectionRight -> { btn = (open + 1).coerceAtMost(ctls.lastIndex); wake(); return@onKeyEvent true }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { press(ctls[open]); return@onKeyEvent true }
+                    Key.DirectionUp, Key.DirectionDown, Key.Info -> { wake(); return@onKeyEvent true }
+                    else -> {}
+                }
                 when (e.key) {
-                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause, Key.Spacebar -> {
-                        if (failed) start(seekTo ?: pos)
-                        else if (player.isPlaying) player.pause() else player.play()
-                        showUntil = System.currentTimeMillis() + 4000
-                        true
-                    }
+                    // OK pauses (or plays) and brings up the buttons, on Pause.
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { playPause(); btn = ctls.indexOf(Ctl.PlayPause); wake(); true }
+                    Key.MediaPlayPause, Key.Spacebar -> { playPause(); wake(); true }
                     Key.MediaPlay -> { player.play(); true }
-                    Key.MediaPause -> { player.pause(); showUntil = System.currentTimeMillis() + 4000; true }
+                    Key.MediaPause -> { player.pause(); wake(); true }
                     Key.DirectionLeft, Key.MediaRewind -> { seekBy(-step); true }
                     Key.DirectionRight, Key.MediaFastForward -> { seekBy(step); true }
-                    Key.DirectionUp, Key.Info -> { showUntil = System.currentTimeMillis() + 4000; true }
-                    Key.DirectionDown -> {
-                        if (audio.size > 1 || subtitles.isNotEmpty()) panel = FilmPanel.Pick else showUntil = System.currentTimeMillis() + 4000
-                        true
-                    }
+                    Key.DirectionUp, Key.DirectionDown, Key.Info -> { btn = ctls.indexOf(Ctl.PlayPause); wake(); true }
                     else -> false
                 }
             }
@@ -579,16 +630,25 @@ fun FilmPlayerScreen(
         VideoSurface(player, Modifier.fillMaxSize())
         if (panel == FilmPanel.None) LoadingOverlay(loading && !failed, Modifier.fillMaxSize())
         val paused = !playing && !loading && !failed
-        if (paused && panel == FilmPanel.None && seekTo == null) {
-            Box(Modifier.align(Alignment.Center).size(88.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Pause, "Paused", Modifier.size(48.dp), tint = Color.White)
-            }
-        }
         val counting = nextAt
         if (counting != null && upNext != null) {
             NextUp(upNext, ((counting - clock + 999) / 1000).coerceAtLeast(0).toInt(), nextChoice, Modifier.align(Alignment.BottomEnd))
-        } else if ((paused || failed || clock < showUntil || seekTo != null) && panel == FilmPanel.None) {
-            FilmBar(film, seekTo ?: pos, dur, buffered, failed, hasTracks = audio.size > 1 || subtitles.isNotEmpty(), Modifier.align(Alignment.BottomStart))
+        } else if ((paused || failed || btn != null || clock < showUntil || seekTo != null) && panel == FilmPanel.None) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val time = remember(context) { android.text.format.DateFormat.getTimeFormat(context) }
+            val at = seekTo ?: pos
+            Box(Modifier.fillMaxWidth().height(110.dp).align(Alignment.TopStart).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)))) {
+                Text(time.format(java.util.Date(clock)), fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = 56.dp))
+            }
+            FilmBar(
+                title = film.name, subtitle = subtitle, meta = meta, pos = at, dur = dur, buffered = buffered, failed = failed,
+                endsAt = if (dur > 0) "Ends at " + time.format(java.util.Date(clock + (dur - at))) else null,
+                ctls = ctls, focused = btn?.coerceAtMost(ctls.lastIndex), playing = playing || loading,
+                nextTag = upNext?.substringBefore("  ·  "),
+                subtitles = subtitles.firstOrNull { it.selected }?.label ?: "Off",
+                audio = audio.firstOrNull { it.selected }?.label ?: "",
+                modifier = Modifier.align(Alignment.BottomStart),
+            )
         }
         when (panel) {
             FilmPanel.Pick -> TrackPick(
@@ -597,8 +657,8 @@ fun FilmPlayerScreen(
                 onAudio = { panel = FilmPanel.Audio },
                 onSubtitles = { panel = FilmPanel.Subtitles },
             )
-            FilmPanel.Audio -> TrackOverlay("Audio", audio) { choose(player, C.TRACK_TYPE_AUDIO, it); panel = FilmPanel.None }
-            FilmPanel.Subtitles -> TrackOverlay("Subtitles", subtitles) { choose(player, C.TRACK_TYPE_TEXT, it); panel = FilmPanel.None }
+            FilmPanel.Audio -> TrackOverlay("Audio", audio) { choose(player, C.TRACK_TYPE_AUDIO, it); panel = FilmPanel.None; wake() }
+            FilmPanel.Subtitles -> TrackOverlay("Subtitles", subtitles) { choose(player, C.TRACK_TYPE_TEXT, it); panel = FilmPanel.None; wake() }
             FilmPanel.None -> {}
         }
     }
@@ -632,29 +692,80 @@ private fun NextUp(label: String, seconds: Int, choice: Int, modifier: Modifier)
     }
 }
 
+/** The player's buttons, left to right. */
+private enum class Ctl { Back, PlayPause, Fwd, StartOver, Next, Subtitles, Audio }
+
+/** The bar over the bottom of a film: title, details, progress, the end time and the buttons. */
 @Composable
-private fun FilmBar(film: Film, pos: Long, dur: Long, buffered: Long, failed: Boolean, hasTracks: Boolean, modifier: Modifier) {
-    Box(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))) {
-        Column(Modifier.fillMaxWidth().padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 40.dp)) {
-            Text(film.name, fontSize = 26.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (failed) Text("Couldn't play this. Press OK to try again.", fontSize = 15.sp, color = Palette.amber)
-            Spacer(Modifier.height(16.dp))
-            Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
-                if (dur > 0) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth((buffered.toFloat() / dur).coerceIn(0f, 1f)).background(Color.White.copy(alpha = 0.4f)))
-                    Box(Modifier.fillMaxHeight().fillMaxWidth((pos.toFloat() / dur).coerceIn(0f, 1f)).background(Palette.accent))
+private fun FilmBar(
+    title: String, subtitle: String?, meta: String?, pos: Long, dur: Long, buffered: Long, failed: Boolean,
+    endsAt: String?, ctls: List<Ctl>, focused: Int?, playing: Boolean, nextTag: String?, subtitles: String, audio: String,
+    modifier: Modifier,
+) {
+    Box(modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.3f to Color.Black.copy(alpha = 0.6f), 1f to Color.Black.copy(alpha = 0.92f)))) {
+        Column(Modifier.fillMaxWidth().padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 32.dp)) {
+            Text(title, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, fontSize = 16.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            if (meta != null) Text(meta, fontSize = 14.sp, color = Color.White.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            if (failed) Text("Couldn't play this. Press OK to try again.", fontSize = 14.sp, color = Palette.amber, modifier = Modifier.padding(top = 6.dp))
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth().height(10.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.25f))) {
+                    if (dur > 0) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth((buffered.toFloat() / dur).coerceIn(0f, 1f)).background(Color.White.copy(alpha = 0.4f)))
+                        Box(Modifier.fillMaxHeight().fillMaxWidth((pos.toFloat() / dur).coerceIn(0f, 1f)).background(Palette.accent))
+                    }
+                }
+                if (dur > 0) Row(Modifier.fillMaxWidth()) {
+                    val f = (pos.toFloat() / dur).coerceIn(0.0001f, 0.9999f)
+                    Spacer(Modifier.weight(f))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White))
+                    Spacer(Modifier.weight(1f - f))
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row {
-                Text(clockText(pos), fontSize = 15.sp, color = Color.White)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "◀ ▶ skip · hold to go faster  ·  OK pause" + if (hasTracks) "  ·  ▼ audio and subtitles" else "",
-                    fontSize = 13.sp, color = Color.White.copy(alpha = 0.6f),
-                )
-                Spacer(Modifier.weight(1f))
-                Text(if (dur > 0) "−${clockText(dur - pos)}" else "", fontSize = 15.sp, color = Color.White)
+                Text(clockText(pos), fontSize = 14.sp, color = Color.White)
+                Text(endsAt ?: "", fontSize = 14.sp, color = Color.White.copy(alpha = 0.75f), textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                Text(if (dur > 0) "−${clockText(dur - pos)}" else "", fontSize = 14.sp, color = Color.White)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ctls.forEachIndexed { i, c ->
+                    if (c == Ctl.Subtitles || (c == Ctl.Audio && Ctl.Subtitles !in ctls)) Spacer(Modifier.weight(1f))
+                    val on = i == focused
+                    when (c) {
+                        Ctl.Back -> CtlButton(Icons.Filled.Replay10, null, null, on)
+                        Ctl.PlayPause -> CtlButton(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, null, on)
+                        Ctl.Fwd -> CtlButton(Icons.Filled.Forward10, null, null, on)
+                        Ctl.StartOver -> CtlButton(Icons.Filled.SkipPrevious, "Start over", null, on)
+                        Ctl.Next -> CtlButton(Icons.Filled.SkipNext, "Next episode", nextTag, on)
+                        Ctl.Subtitles -> CtlButton(Icons.Filled.Subtitles, "Subtitles", subtitles, on)
+                        Ctl.Audio -> CtlButton(Icons.Filled.Audiotrack, "Audio", audio.ifBlank { null }, on)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CtlButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String?, value: String?, on: Boolean) {
+    val fg = if (on) Palette.onHighlight else Color.White
+    Row(
+        Modifier.height(38.dp).then(if (label == null) Modifier.width(38.dp) else Modifier).clip(RoundedCornerShape(19.dp))
+            .background(if (on) Palette.highlight else Color.White.copy(alpha = 0.14f))
+            .padding(horizontal = if (label == null) 0.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, label, Modifier.size(20.dp), tint = fg)
+        if (label != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = fg)
+            if (value != null) {
+                Spacer(Modifier.width(5.dp))
+                Text(value, fontSize = 12.sp, color = fg.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
             }
         }
     }

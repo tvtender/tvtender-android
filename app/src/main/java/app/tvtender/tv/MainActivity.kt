@@ -341,6 +341,7 @@ private fun App(store: LoginStore) {
                 player, lib.url(s.film), s.film, s.startMs,
                 onSave = { p, d -> store.save(s.film, p, d) },
                 onExit = { screen = Screen.FilmPage(s.lineup, s.film, s.category) },
+                details = { app.tvtender.tv.ui.metaLine(s.film, lib.info(s.film)) },
             )
         }
         is Screen.Series -> {
@@ -368,12 +369,21 @@ private fun App(store: LoginStore) {
             val ep = s.episode
             FilmPlayerScreen(
                 player, lib.url(ep),
-                app.tvtender.tv.data.Film(ep.id, "${s.series.name}  ·  S${ep.season} E${ep.number}  ·  ${ep.title}", s.series.poster, ext = ep.ext),
+                app.tvtender.tv.data.Film(ep.id, s.series.name, s.series.poster, ext = ep.ext),
                 s.startMs,
                 onSave = { p, d -> store.save(s.series, ep, p, d, isLast = next == null) },
                 onExit = { screen = Screen.SeriesPage(s.lineup, s.series, s.category, ep.id) },
                 // The next episode plays straight on; after the last, back to the series.
                 upNext = next?.let { n -> "S${n.season} E${n.number}  ·  ${n.title}" },
+                subtitle = "S${ep.season} E${ep.number}" + if (ep.title.isNotBlank()) "  ·  ${ep.title}" else "",
+                details = {
+                    val i = lib.cachedSeries(s.series.id)?.info
+                    listOfNotNull(
+                        i?.year ?: s.series.year,
+                        ep.durationSecs.takeIf { it > 0 }?.let { app.tvtender.tv.ui.lengthText(it) },
+                        i?.genre?.takeIf { it.isNotBlank() },
+                    ).joinToString("  ·  ")
+                },
                 onEnded = { screen = next?.let { n -> Screen.EpisodePlaying(s.lineup, s.series, s.category, n, 0) } ?: Screen.SeriesPage(s.lineup, s.series, s.category, ep.id) },
             )
         }
