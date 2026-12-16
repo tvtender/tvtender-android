@@ -56,6 +56,8 @@ private object VideoCalls {
     val open = MutableStateFlow(0)
     fun add(c: Call) = synchronized(calls) { calls.add(c); open.value = calls.size }
     fun remove(c: Call) = synchronized(calls) { calls.remove(c); open.value = calls.size }
+    /** Closes every video connection now, rather than waiting for the player to wind it down. */
+    fun cancelAll() = synchronized(calls) { calls.toList() }.forEach { it.cancel() }
 }
 
 // Follows TV Tender's /live redirect to the provider (OkHttp allows https to http) and counts connections.
@@ -191,6 +193,8 @@ suspend fun Player.switchTo(url: String, force: Boolean = false) {
     if (!force && isOn(url)) return
     Speed.switchStarted()
     stop()
+    // The player closes its connection in its own time (on a real provider up to 2 s); cut it at once.
+    VideoCalls.cancelAll()
     withTimeoutOrNull(2000) { VideoCalls.open.first { it == 0 } }
     Speed.switchStep("old stream closed")
     playUrl(url)

@@ -118,7 +118,14 @@ fun keepPlaying(player: ExoPlayer, url: String): PlaybackState {
             trouble = Trouble.Offline // wait: this runs again when the TV is back online
             return@LaunchedEffect
         }
-        delay(if (t == Trouble.Offline) 1_000 else backoffMs(failures))
+        // The provider hanging up on a stream that was playing is usually a one-off: straight back, no pause.
+        delay(
+            when {
+                t == Trouble.Offline -> 1_000
+                t == Trouble.Stopped && failures == 1 -> 0
+                else -> backoffMs(failures)
+            },
+        )
         kick++
     }
 
