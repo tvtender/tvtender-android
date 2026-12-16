@@ -89,7 +89,7 @@ private enum class MenuEntry(val label: String, val icon: ImageVector) {
     Search("Search", Icons.Filled.Search),
     LiveTv("Live TV", Icons.Filled.LiveTv),
     Favourites("Favourites", Icons.Filled.Star),
-    Films("Films", Icons.Filled.Movie),
+    Films("Movies", Icons.Filled.Movie),
     Settings("Settings", Icons.Filled.Settings),
 }
 

@@ -173,22 +173,26 @@ fun FilmsScreen(
             }
             .focusable(),
     ) {
-        FilmCategories(groups, catPick, focused = area == Area.Categories)
-        Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
-        Column(Modifier.weight(1f).fillMaxHeight().padding(start = 28.dp, top = 20.dp, end = 28.dp)) {
+        // The categories show while one is being picked; browsing the posters gives them the whole screen.
+        if (area == Area.Categories) {
+            FilmCategories(groups, catPick, focused = true)
+            Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
+        }
+        Column(Modifier.weight(1f).fillMaxHeight().padding(start = if (area == Area.Categories) 28.dp else 48.dp, top = 20.dp, end = 28.dp)) {
             FilmHeadline(focused, info)
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (area == Area.Grid) { Text("◂ ", fontSize = 13.sp, color = Palette.dim) }
                 Text(groups.getOrNull(catPick)?.name.orEmpty(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Spacer(Modifier.width(10.dp))
-                if (films != null) Text("${list.size} film${if (list.size == 1) "" else "s"}", fontSize = 13.sp, color = Palette.dim)
+                if (films != null) Text("${list.size} movie${if (list.size == 1) "" else "s"}", fontSize = 13.sp, color = Palette.dim)
             }
             Spacer(Modifier.height(10.dp))
             when {
-                failed -> Note("Couldn't load the films. Check the TV's internet connection.")
-                cats != null && groups.isEmpty() -> Note("No films on this TV.")
+                failed -> Note("Couldn't load the movies. Check the TV's internet connection.")
+                cats != null && groups.isEmpty() -> Note("No movies on this TV.")
                 films == null -> Note("Loading…")
-                list.isEmpty() -> Note("No films in this category.")
+                list.isEmpty() -> Note("No movies in this category.")
                 else -> PosterGrid(list, gridPick, area == Area.Grid, resumeById.mapValues { (_, p) -> p.fraction }, watched)
             }
         }
@@ -212,7 +216,7 @@ private fun FilmCategories(groups: List<Category>, pick: Int, focused: Boolean) 
         if (pick < first + 1 || pick > first + visible - 2) list.animateScrollToItem((pick - 3).coerceAtLeast(0))
     }
     Column(Modifier.width(259.dp).fillMaxHeight().padding(top = 28.dp, bottom = 16.dp)) {
-        Text("FILMS", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 20.dp))
+        Text("MOVIES", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 20.dp))
         Spacer(Modifier.height(14.dp))
         LazyColumn(state = list, userScrollEnabled = false) {
             itemsIndexed(groups, key = { _, g -> g.id }) { i, g ->
@@ -274,16 +278,23 @@ private fun PosterGrid(films: List<Film>, pick: Int, active: Boolean, resume: Ma
         if (row < first) state.scrollToItem(row * COLS)
         else if (row > first + 1) state.scrollToItem((row - 1) * COLS)
     }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(COLS),
-        state = state,
-        userScrollEnabled = false,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        itemsIndexed(films, key = { _, f -> f.id }) { i, f ->
-            FilmPoster(f, focused = active && i == pick, progress = resume[f.id], watched = f.id in watched)
+    // Six posters across and two rows high: as big as both allow.
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val gap = 14.dp
+        val byWidth = (maxWidth - gap * (COLS - 1)) / COLS
+        val byHeight = ((maxHeight - 12.dp) / 2 - 24.dp) * 2f / 3f
+        val cell = minOf(byWidth, byHeight)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(COLS),
+            state = state,
+            userScrollEnabled = false,
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.width(cell * COLS + gap * (COLS - 1)).fillMaxHeight(),
+        ) {
+            itemsIndexed(films, key = { _, f -> f.id }) { i, f ->
+                FilmPoster(f, focused = active && i == pick, progress = resume[f.id], watched = f.id in watched)
+            }
         }
     }
 }
@@ -358,7 +369,7 @@ fun FilmDetailsScreen(
                 Spacer(Modifier.height(16.dp))
                 val plot = info?.plot.orEmpty()
                 if (plot.isNotBlank()) Text(plot, fontSize = 16.sp, color = Palette.text.copy(alpha = 0.85f), lineHeight = 24.sp, maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(680.dp))
-                else if (loaded) Text("No description for this film.", fontSize = 16.sp, color = Palette.muted)
+                else if (loaded) Text("No description for this movie.", fontSize = 16.sp, color = Palette.muted)
                 Spacer(Modifier.height(12.dp))
                 info?.director?.takeIf { it.isNotBlank() }?.let { Text("Director  $it", fontSize = 14.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 info?.cast?.takeIf { it.isNotBlank() }?.let { Text("Cast  $it", fontSize = 14.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(680.dp)) }
@@ -545,7 +556,7 @@ private fun FilmBar(film: Film, pos: Long, dur: Long, buffered: Long, failed: Bo
     Box(modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))) {
         Column(Modifier.fillMaxWidth().padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 40.dp)) {
             Text(film.name, fontSize = 26.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (failed) Text("Couldn't play this film. Press OK to try again.", fontSize = 15.sp, color = Palette.amber)
+            if (failed) Text("Couldn't play this movie. Press OK to try again.", fontSize = 15.sp, color = Palette.amber)
             Spacer(Modifier.height(16.dp))
             Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
                 if (dur > 0) {
