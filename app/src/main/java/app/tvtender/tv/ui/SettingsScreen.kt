@@ -376,22 +376,34 @@ private fun StartOnBootSection(focus: FocusRequester) {
     TvButton(button.first, button.second, Modifier.focusRequester(focus))
 }
 
-/** Settings → Guide: channel names on one line (cut short when long) or two smaller lines. */
+/** Settings → Guide: how channel names fit, whether numbers show, and the order of channels in each group. */
 @Composable
 private fun GuideNamesSection(focus: FocusRequester) {
     val context = LocalContext.current
-    val two = GuideLook.twoLineNames
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text("Channel names", fontSize = 18.sp, color = Palette.text)
-        Spacer(Modifier.width(12.dp))
-        Text(if (two) "TWO LINES" else "ONE LINE", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, color = Palette.accent)
-    }
+    Text("Channel names", fontSize = 18.sp, color = Palette.text)
     Spacer(Modifier.height(4.dp))
-    Text(
-        if (two) "Long channel names wrap onto a second line, in slightly smaller text."
-        else "Long channel names are cut short to fit one line. Two lines shows more of each name.",
-        fontSize = 14.sp, color = Palette.muted,
-    )
+    Text("Two lines shows more of long names, in slightly smaller text.", fontSize = 14.sp, color = Palette.muted)
     Spacer(Modifier.height(14.dp))
-    TvButton(if (two) "Use one line" else "Use two lines", { GuideLook.setTwoLineNames(context, !two) }, Modifier.focusRequester(focus))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ChoiceButton("Two lines", GuideLook.twoLineNames, null, { GuideLook.setTwoLineNames(context, true) }, Modifier.focusRequester(focus))
+        ChoiceButton("One line", !GuideLook.twoLineNames, null, { GuideLook.setTwoLineNames(context, false) })
+    }
+    Spacer(Modifier.height(36.dp))
+    Text("Channel numbers", fontSize = 18.sp, color = Palette.text)
+    Spacer(Modifier.height(4.dp))
+    Text("Hidden numbers leave more room for names. The banner over the video still shows them.", fontSize = 14.sp, color = Palette.muted)
+    Spacer(Modifier.height(14.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ChoiceButton("Show", !GuideLook.hideNumbers, null, { GuideLook.setHideNumbers(context, false) })
+        ChoiceButton("Hide", GuideLook.hideNumbers, null, { GuideLook.setHideNumbers(context, true) })
+    }
+    Spacer(Modifier.height(36.dp))
+    Text("Sort channels", fontSize = 18.sp, color = Palette.text)
+    Spacer(Modifier.height(4.dp))
+    Text("The order inside each group, in the guide and for Up/Down while watching.", fontSize = 14.sp, color = Palette.muted)
+    Spacer(Modifier.height(14.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ChoiceButton("By number", !GuideLook.sortByName, null, { GuideLook.setSortByName(context, false) })
+        ChoiceButton("By name", GuideLook.sortByName, null, { GuideLook.setSortByName(context, true) })
+    }
 }

@@ -316,7 +316,7 @@ private fun ChannelOverlay(channels: List<Channel>, pick: Int, playing: Int, gui
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("${c.number}", fontSize = 14.sp, color = if (sel) Palette.onHighlightMuted else Palette.dim, maxLines = 1, modifier = Modifier.width(40.dp))
+                        if (!app.tvtender.tv.data.GuideLook.hideNumbers) Text("${c.number}", fontSize = 14.sp, color = if (sel) Palette.onHighlightMuted else Palette.dim, maxLines = 1, modifier = Modifier.width(40.dp))
                         ChannelLogo(c, Modifier.size(width = 40.dp, height = 24.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {

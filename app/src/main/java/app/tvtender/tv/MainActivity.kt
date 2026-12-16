@@ -344,7 +344,7 @@ private fun Screen.withLineup(l: Lineup): Screen = when (this) {
 
 /** Plays [ch] with Up/Down moving through its own group. */
 private fun playOwnGroup(lineup: Lineup, ch: Channel): Screen =
-    Screen.Playing(lineup, lineup.channels.filter { it.categoryId == ch.categoryId }, ch, ch.categoryId)
+    Screen.Playing(lineup, app.tvtender.tv.data.GuideLook.sorted(lineup.channels.filter { it.categoryId == ch.categoryId }), ch, ch.categoryId)
 
 private fun appVersion(context: android.content.Context): String =
     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"

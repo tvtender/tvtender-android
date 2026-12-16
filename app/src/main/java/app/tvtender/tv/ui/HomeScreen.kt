@@ -152,7 +152,9 @@ fun HomeScreen(
                 ?: groups.getOrNull(2)?.id ?: ALL,
         )
     }
-    val shown = remember(group, channels, favourites) { channels.filter { inGroup(group, it) } }
+    // Settings → Guide → Sort channels: by number or by name. The player's Up/Down follows this order too.
+    val sortByName = app.tvtender.tv.data.GuideLook.sortByName
+    val shown = remember(group, channels, favourites, sortByName) { app.tvtender.tv.data.GuideLook.sorted(channels.filter { inGroup(group, it) }) }
     var row by remember { mutableIntStateOf(shown.indexOfFirst { it.id == (startChannel ?: playingId) }.coerceAtLeast(0)) }
     // The time the selection follows: Up/Down picks the programme on at this time on the next channel.
     var at by remember { mutableLongStateOf(0L) }
@@ -345,8 +347,10 @@ private fun Top(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ChannelLogo(channel, Modifier.size(width = 34.dp, height = 20.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text("${channel.number}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                    Spacer(Modifier.width(8.dp))
+                    if (!app.tvtender.tv.data.GuideLook.hideNumbers) {
+                        Text("${channel.number}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Text(channel.name, fontSize = 15.sp, color = if (channel.id == playingId) Palette.accent else Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -473,7 +477,7 @@ private fun GuideRow(
                 Modifier.width(CHANNEL_COL).fillMaxHeight().background(if (isRow) Palette.panel else Color.Transparent).padding(start = 6.dp, end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("${ch.number}", fontSize = 14.sp, color = Palette.dim, maxLines = 1, modifier = Modifier.width(36.dp))
+                if (!app.tvtender.tv.data.GuideLook.hideNumbers) Text("${ch.number}", fontSize = 14.sp, color = Palette.dim, maxLines = 1, modifier = Modifier.width(36.dp))
                 ChannelLogo(ch, Modifier.size(width = 40.dp, height = 24.dp))
                 Spacer(Modifier.width(10.dp))
                 // Settings → Guide: long names can wrap onto a second, smaller line to stay readable.
