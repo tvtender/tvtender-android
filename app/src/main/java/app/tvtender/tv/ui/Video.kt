@@ -135,7 +135,7 @@ fun VideoSurface(player: Player, modifier: Modifier) {
 }
 
 /**
- * Small muted preview of [url] on [player], the app's one player: providers often allow one stream
+ * Small preview of [url], with sound, on [player], the app's one player: providers often allow one stream
  * at a time, so the preview never opens a second. Already playing [url] (opened from the full screen
  * player) just carries on; otherwise it waits [settleMs] after the url changes, so moving quickly
  * through a list doesn't start a stream for every row.
@@ -144,7 +144,7 @@ fun VideoSurface(player: Player, modifier: Modifier) {
 fun ChannelPreview(player: ExoPlayer, url: String?, modifier: Modifier, settleMs: Long = 700) {
     var failed by remember { mutableStateOf(false) }
     DisposableEffect(player) {
-        player.volume = 0f
+        player.volume = 1f // sound stays on: going from the player to the guide shouldn't go quiet
         val l = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) { failed = true }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) failed = false }

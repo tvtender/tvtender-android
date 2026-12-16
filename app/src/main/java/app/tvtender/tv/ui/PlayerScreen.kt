@@ -225,8 +225,15 @@ private fun Banner(channel: Channel, guide: NowNext?, error: String?, modifier: 
     val now by produceState(System.currentTimeMillis()) { while (true) { delay(15_000); value = System.currentTimeMillis() } }
     Box(
         modifier.fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
-            .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 36.dp),
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.3f to Color.Black.copy(alpha = 0.75f),
+                    0.55f to Color.Black,
+                    1f to Color.Black,
+                ),
+            )
+            .padding(start = 48.dp, end = 48.dp, top = 120.dp, bottom = 36.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ChannelLogo(channel, Modifier.size(width = 72.dp, height = 44.dp))
