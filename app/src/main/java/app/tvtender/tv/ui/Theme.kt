@@ -1,6 +1,9 @@
 package app.tvtender.tv.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.Color
 import app.tvtender.tv.data.AppTheme
 import androidx.tv.material3.MaterialTheme
@@ -34,6 +37,15 @@ object Palette {
 
 @Composable
 fun TvTenderTheme(content: @Composable () -> Unit) {
+    // Settings → Appearance → Text size: every sp in the app grows with the font scale.
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * AppTheme.textSize.scale)) {
+        Themed(content)
+    }
+}
+
+@Composable
+private fun Themed(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Palette.accent,

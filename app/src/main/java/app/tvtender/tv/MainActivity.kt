@@ -373,7 +373,8 @@ private fun DemoPlayer(filesDir: java.io.File, overlay: Overlay, stuck: Boolean 
     val channels = Demo.channels.filter { it.categoryId != "fav" }
     PlayerScreen(
         channels, channels[2], player,
-        streamUrl = { if (stuck) "http://10.255.255.1/live/${it.id}.ts" else "file://$filesDir/preview.ts?${it.id}" },
+        // `--es url <stream>` plays that instead, e.g. a public test stream with several audio and subtitle tracks.
+        streamUrl = { (context as? android.app.Activity)?.intent?.getStringExtra("url") ?: if (stuck) "http://10.255.255.1/live/${it.id}.ts" else "file://$filesDir/preview.ts?${it.id}" },
         guide = { app.tvtender.tv.data.NowNext(it.now, it.next, System.currentTimeMillis()) },
         isFavourite = { it.favourite },
         startOverlay = overlay,

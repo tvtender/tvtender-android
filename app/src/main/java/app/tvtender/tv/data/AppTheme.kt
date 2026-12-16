@@ -7,7 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
 /**
- * Settings → Appearance: the background and the accent colour. Compose state, read by the Palette, so a change shows
+ * Settings → Appearance: the background, the accent colour and the text size. Compose state, read by the Palette, so a change shows
  * on every screen at once. [load] runs when the app starts.
  */
 object AppTheme {
@@ -21,7 +21,11 @@ object AppTheme {
         Pink("Pink", Color(0xFFF472B6)),
     }
 
+    /** Text size across the app. Large is for viewing from further away; layouts are sized to fit it. */
+    enum class TextSize(val label: String, val scale: Float) { Normal("Normal", 1f), Large("Large", 1.15f) }
+
     private const val BACKGROUND = "theme_background"
+    private const val TEXT_SIZE = "theme_text_size"
     private const val ACCENT = "theme_accent"
     private fun prefs(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -29,11 +33,14 @@ object AppTheme {
         private set
     var accent by mutableStateOf(Accent.Blue)
         private set
+    var textSize by mutableStateOf(TextSize.Normal)
+        private set
 
     fun load(context: Context) {
         val p = prefs(context)
         background = Background.entries.firstOrNull { it.name == p.getString(BACKGROUND, null) } ?: Background.Dark
         accent = Accent.entries.firstOrNull { it.name == p.getString(ACCENT, null) } ?: Accent.Blue
+        textSize = TextSize.entries.firstOrNull { it.name == p.getString(TEXT_SIZE, null) } ?: TextSize.Normal
     }
 
     fun setBackground(context: Context, b: Background) {
@@ -44,5 +51,10 @@ object AppTheme {
     fun setAccent(context: Context, a: Accent) {
         prefs(context).edit().putString(ACCENT, a.name).apply()
         accent = a
+    }
+
+    fun setTextSize(context: Context, t: TextSize) {
+        prefs(context).edit().putString(TEXT_SIZE, t.name).apply()
+        textSize = t
     }
 }

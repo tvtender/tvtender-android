@@ -23,10 +23,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -66,7 +68,10 @@ import app.tvtender.tv.data.NowNext
 import kotlinx.coroutines.delay
 
 /** What's shown over the video. */
-enum class Overlay { None, Channels, Options }
+enum class Overlay { None, Channels, Options, Audio, Subtitles }
+
+/** Overlays whose items take focus (the rest are keys on the video box). */
+private val Overlay.hasItems get() = this == Overlay.Options || this == Overlay.Audio || this == Overlay.Subtitles
 
 private const val PAGE = 8
 
@@ -76,7 +81,7 @@ private const val PAGE = 8
  * - Left: channel list over the video (the stream carries on until OK picks another)
  * - Right: back to the channel watched before
  * - OK/Info: channel name and what's on
- * - Back: TV guide · Menu: options
+ * - Back: TV guide · Menu: options (with audio and subtitle choices when the channel has them)
  * A channel that fails or freezes is tried again for as long as it's on screen (see [keepPlaying]).
  */
 @OptIn(UnstableApi::class)
@@ -120,7 +125,10 @@ fun PlayerScreen(
     val view = androidx.compose.ui.platform.LocalView.current
     val focus = remember { FocusRequester() }
     // The options panel takes focus while it's open; everything else is keys on the video box.
-    LaunchedEffect(overlay == Overlay.Options) { if (overlay != Overlay.Options) runCatching { focus.requestFocus() } }
+    LaunchedEffect(overlay.hasItems) { if (!overlay.hasItems) runCatching { focus.requestFocus() } }
+    val tracks = rememberTracks(player)
+    val audio = audioChoices(tracks)
+    val subtitles = subtitleChoices(tracks)
     // The TV keyboard can come back from the setup screen when the video starts: close it.
     LaunchedEffect(Unit) {
         repeat(3) {
@@ -154,13 +162,14 @@ fun PlayerScreen(
                 if (overlay == Overlay.None && numbers.onKey(it)) return@onPreviewKeyEvent true
                 // Back closes an overlay (seen here first, whatever has focus inside it).
                 if (it.key == Key.Back && overlay != Overlay.None) {
-                    if (it.type == KeyEventType.KeyUp) overlay = Overlay.None
+                    // From the audio or subtitle list, Back goes back to the options.
+                    if (it.type == KeyEventType.KeyUp) overlay = if (overlay == Overlay.Audio || overlay == Overlay.Subtitles) Overlay.Options else Overlay.None
                     return@onPreviewKeyEvent true
                 }
                 // Menu opens and closes the options. Its key-up is taken too: Android would otherwise open
                 // its own (empty) options menu, and the next Back would only close that.
                 if (it.key == Key.Menu) {
-                    if (it.type == KeyEventType.KeyDown) overlay = if (overlay == Overlay.Options) Overlay.None else Overlay.Options
+                    if (it.type == KeyEventType.KeyDown) overlay = if (overlay.hasItems) Overlay.None else Overlay.Options
                     return@onPreviewKeyEvent true
                 }
                 false
@@ -168,7 +177,7 @@ fun PlayerScreen(
             .onKeyEvent {
                 if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (overlay) {
-                    Overlay.Options -> false // its items have focus
+                    Overlay.Options, Overlay.Audio, Overlay.Subtitles -> false // their items have focus
                     Overlay.Channels -> when (it.key) {
                         Key.DirectionUp -> { pick = (pick - 1).mod(channels.size); true }
                         Key.DirectionDown -> { pick = (pick + 1).mod(channels.size); true }
@@ -209,7 +218,13 @@ fun PlayerScreen(
                 onGuide = { onGuide(channel) },
                 onChannels = { onChannels(channel) },
                 onSettings = onSettings,
+                audio = audio.takeIf { it.size > 1 }?.firstOrNull { it.selected }?.label ?: if (audio.size > 1) "" else null,
+                subtitles = subtitles.firstOrNull { it.selected }?.label,
+                onAudio = { overlay = Overlay.Audio },
+                onSubtitles = { overlay = Overlay.Subtitles },
             )
+            Overlay.Audio -> TrackOverlay("Audio", audio) { choose(player, androidx.media3.common.C.TRACK_TYPE_AUDIO, it); overlay = Overlay.None }
+            Overlay.Subtitles -> TrackOverlay("Subtitles", subtitles) { choose(player, androidx.media3.common.C.TRACK_TYPE_TEXT, it); overlay = Overlay.None }
             Overlay.None -> {}
         }
         NumberBox(numbers, Modifier.align(Alignment.TopEnd).padding(top = 32.dp, end = 40.dp))
@@ -329,6 +344,12 @@ private fun OptionsOverlay(
     onGuide: () -> Unit,
     onChannels: () -> Unit,
     onSettings: () -> Unit,
+    /** The audio track playing, when there's more than one to choose from; null hides the item. */
+    audio: String? = null,
+    /** The subtitles showing ("Off" or a language), when the channel has any; null hides the item. */
+    subtitles: String? = null,
+    onAudio: () -> Unit = {},
+    onSubtitles: () -> Unit = {},
 ) {
     val first = remember { FocusRequester() }
     // The first item may not be placed yet on the first frame: try for a moment.
@@ -357,7 +378,38 @@ private fun OptionsOverlay(
             )
             Option("TV guide", Icons.Filled.EventNote, onClick = onGuide)
             Option("Channel groups", Icons.Filled.List, onClick = onChannels)
+            if (audio != null) Option(if (audio.isEmpty()) "Audio" else "Audio · $audio", Icons.Filled.Audiotrack, onClick = onAudio)
+            if (subtitles != null) Option("Subtitles · $subtitles", Icons.Filled.Subtitles, onClick = onSubtitles)
             Option("Settings", Icons.Filled.Settings, onClick = onSettings)
+        }
+    }
+}
+
+/** A list of audio or subtitle tracks over the video, the one playing ticked and selected first. */
+@Composable
+private fun TrackOverlay(title: String, choices: List<TrackChoice>, onPick: (TrackChoice) -> Unit) {
+    val first = remember { FocusRequester() }
+    val start = choices.indexOfFirst { it.selected }.coerceAtLeast(0)
+    LaunchedEffect(Unit) { repeat(10) { withFrameNanos { }; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)), contentAlignment = Alignment.BottomStart) {
+        val shape = RoundedCornerShape(6.dp)
+        Column(
+            Modifier
+                .padding(start = 32.dp, bottom = 32.dp)
+                .width(320.dp)
+                .clip(shape)
+                .background(Palette.panel)
+                .border(1.dp, Palette.border, shape)
+                .padding(vertical = 16.dp, horizontal = 6.dp),
+        ) {
+            Text(title.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(start = 14.dp, bottom = 10.dp))
+            if (choices.isEmpty()) Text("Nothing to choose on this channel.", fontSize = 15.sp, color = Palette.muted, modifier = Modifier.padding(start = 14.dp))
+            choices.forEachIndexed { i, c ->
+                TvRow({ onPick(c) }, (if (i == start) Modifier.focusRequester(first) else Modifier).fillMaxWidth()) { focused ->
+                    Text(c.label, fontSize = 16.sp, color = onFocus(focused), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (c.selected) Text("✓", fontSize = 15.sp, color = if (focused) Palette.onHighlight else Palette.accent)
+                }
+            }
         }
     }
 }

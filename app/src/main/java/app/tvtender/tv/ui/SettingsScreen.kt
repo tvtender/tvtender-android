@@ -197,7 +197,7 @@ private fun AboutSection(
     }
 }
 
-/** Appearance: dark or black background, and the accent colour. Changes show at once, on every screen. */
+/** Appearance: dark or black background, text size and the accent colour. Changes show at once, on every screen. */
 @Composable
 private fun AppearanceSection(focus: FocusRequester) {
     val context = LocalContext.current
@@ -208,6 +208,16 @@ private fun AppearanceSection(focus: FocusRequester) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         AppTheme.Background.entries.forEachIndexed { i, b ->
             ChoiceButton(b.label, b == AppTheme.background, null, { AppTheme.setBackground(context, b) }, if (i == 0) Modifier.focusRequester(focus) else Modifier)
+        }
+    }
+    Spacer(Modifier.height(36.dp))
+    Text("Text size", fontSize = 18.sp, color = Palette.text)
+    Spacer(Modifier.height(4.dp))
+    Text("Large makes everything easier to read from across the room.", fontSize = 14.sp, color = Palette.muted)
+    Spacer(Modifier.height(14.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        AppTheme.TextSize.entries.forEach { t ->
+            ChoiceButton(t.label, t == AppTheme.textSize, null, { AppTheme.setTextSize(context, t) })
         }
     }
     Spacer(Modifier.height(36.dp))
