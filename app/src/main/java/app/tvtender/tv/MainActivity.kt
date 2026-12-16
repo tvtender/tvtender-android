@@ -42,6 +42,7 @@ import app.tvtender.tv.ui.HomeScreen
 import app.tvtender.tv.ui.Panel
 import app.tvtender.tv.ui.Overlay
 import app.tvtender.tv.ui.Palette
+import app.tvtender.tv.ui.SearchScreen
 import app.tvtender.tv.ui.SettingsScreen
 import app.tvtender.tv.ui.PlayerScreen
 import app.tvtender.tv.ui.SetupScreen
@@ -67,6 +68,11 @@ class MainActivity : ComponentActivity() {
                     "home", "home-groups", "home-menu" -> DemoHome(
                         filesDir,
                         when (screen) { "home-groups" -> Panel.Groups; "home-menu" -> Panel.Menu; else -> Panel.None },
+                    )
+                    "search", "search-empty" -> SearchScreen(
+                        Demo.channels.filter { it.categoryId != "fav" },
+                        programmes = { app.tvtender.tv.data.DemoGuide.programmes(it) },
+                        initialQuery = if (screen == "search") intent.getStringExtra("q") ?: "news" else "",
                     )
                     "player", "player-channels", "player-options" -> DemoPlayer(
                         filesDir,
@@ -104,6 +110,8 @@ private sealed interface Screen {
     /** [list] is what Up/Down moves through: the group (or favourites) the channel was picked from. */
     data class Playing(val lineup: Lineup, val list: List<Channel>, val channel: Channel, val category: String) : Screen
     data class Settings(val lineup: Lineup) : Screen
+    /** Search from the menu; Back returns to the menu over [category] and [channel]. */
+    data class Search(val lineup: Lineup, val category: String, val channel: Int?) : Screen
     data class Failed(val message: String) : Screen
 }
 
@@ -233,6 +241,7 @@ private fun App(store: LoginStore) {
                 onPlay = { ch, list, category -> screen = Screen.Playing(s.lineup, list, ch, category) },
                 onToggleFavourite = toggleFavourite,
                 onSettings = { screen = Screen.Settings(s.lineup) },
+                onSearch = { cat, ch -> screen = Screen.Search(s.lineup, cat, ch) },
                 updateAvailable = update != null,
             )
         }
@@ -254,7 +263,14 @@ private fun App(store: LoginStore) {
                 )
             }
         }
-        is Screen.Playing -> {
+        is Screen.Search -> SearchScreen(
+            channels = s.lineup.channels,
+            programmes = { ch -> fullGuide?.programmes(ch).orEmpty() },
+            onPlay = { ch -> screen = playOwnGroup(s.lineup, ch) },
+            onGuide = { ch -> screen = Screen.Home(s.lineup, ch.categoryId, ch.id) },
+            onBack = { screen = Screen.Home(s.lineup, s.category, s.channel, Panel.Menu) },
+        )
+        is Screen.Playing -> key(s) {
             val l = login ?: return
             val x = remember(l) { Xtream(l) }
             PlayerScreen(
@@ -269,10 +285,16 @@ private fun App(store: LoginStore) {
                 onToggleFavourite = toggleFavourite,
                 onChannels = { ch -> screen = Screen.Home(s.lineup, s.category, ch.id, Panel.Groups) },
                 onSettings = { screen = Screen.Settings(s.lineup) },
+                allChannels = s.lineup.channels,
+                onOtherChannel = { ch -> screen = playOwnGroup(s.lineup, ch) },
             )
         }
     }
 }
+
+/** Plays [ch] with Up/Down moving through its own group. */
+private fun playOwnGroup(lineup: Lineup, ch: Channel): Screen =
+    Screen.Playing(lineup, lineup.channels.filter { it.categoryId == ch.categoryId }, ch, ch.categoryId)
 
 private fun appVersion(context: android.content.Context): String =
     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"

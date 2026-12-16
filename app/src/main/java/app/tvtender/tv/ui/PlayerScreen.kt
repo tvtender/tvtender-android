@@ -95,6 +95,9 @@ fun PlayerScreen(
     onChannels: (Channel) -> Unit = {},
     onSettings: () -> Unit = {},
     startOverlay: Overlay = Overlay.None,
+    /** Every channel a number key can reach; [onOtherChannel] plays one that isn't in [channels]. */
+    allChannels: List<Channel> = channels,
+    onOtherChannel: (Channel) -> Unit = {},
 ) {
     var index by remember { mutableIntStateOf(channels.indexOf(start).coerceAtLeast(0)) }
     var previous by remember { mutableIntStateOf(-1) }
@@ -136,12 +139,19 @@ fun PlayerScreen(
         banner++
     }
 
+    // Number keys: a channel in this list plays here; any other one starts the player on its own group.
+    val numbers = rememberNumberEntry(allChannels) { ch ->
+        val i = channels.indexOfFirst { it.id == ch.id }
+        if (i >= 0) goTo(i) else onOtherChannel(ch)
+    }
+
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(focus)
             .onPreviewKeyEvent {
+                if (overlay == Overlay.None && numbers.onKey(it)) return@onPreviewKeyEvent true
                 // Back closes an overlay (seen here first, whatever has focus inside it).
                 if (it.key == Key.Back && overlay != Overlay.None) {
                     if (it.type == KeyEventType.KeyUp) overlay = Overlay.None
@@ -202,6 +212,7 @@ fun PlayerScreen(
             )
             Overlay.None -> {}
         }
+        NumberBox(numbers, Modifier.align(Alignment.TopEnd).padding(top = 32.dp, end = 40.dp))
     }
 }
 

@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
@@ -83,6 +84,7 @@ const val ALL = "all"
 enum class Panel { None, Groups, Menu }
 
 private enum class MenuEntry(val label: String, val icon: ImageVector) {
+    Search("Search", Icons.Filled.Search),
     LiveTv("Live TV", Icons.Filled.LiveTv),
     Favourites("Favourites", Icons.Filled.Star),
     Settings("Settings", Icons.Filled.Settings),
@@ -126,6 +128,8 @@ fun HomeScreen(
     onPlay: (channel: Channel, list: List<Channel>, category: String) -> Unit = { _, _, _ -> },
     onToggleFavourite: (Channel) -> Unit = {},
     onSettings: () -> Unit = {},
+    /** Search, from the menu. Gets the group and channel selected now, to come back to. */
+    onSearch: (category: String, channel: Int?) -> Unit = { _, _ -> },
     /** A newer app is out: Settings gets an amber dot in the rail and menu. */
     updateAvailable: Boolean = false,
 ) {
@@ -158,7 +162,7 @@ fun HomeScreen(
 
     var panel by remember { mutableStateOf(startPanel) }
     var groupPick by remember { mutableIntStateOf(groups.indexOfFirst { it.id == group }.coerceAtLeast(0)) }
-    var menuPick by remember { mutableIntStateOf(if (group == FAVOURITES) 1 else 0) }
+    var menuPick by remember { mutableIntStateOf((if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv).ordinal) }
     var held by remember { mutableStateOf(false) } // OK is being held: a favourite, not a play
 
     val channel = shown.getOrNull(row)
@@ -195,19 +199,33 @@ fun HomeScreen(
         if (at <= now) { at = 0L; windowShift = 0 }
         return true
     }
+    fun menuStart() = (if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv).ordinal
     fun menuChoose(entry: MenuEntry) {
         when (entry) {
+            MenuEntry.Search -> onSearch(group, channel?.id)
             MenuEntry.LiveTv -> { showGroup(if (group == FAVOURITES) ALL else group); panel = Panel.None }
             MenuEntry.Favourites -> { showGroup(FAVOURITES); panel = Panel.None }
             MenuEntry.Settings -> onSettings()
         }
     }
 
+    // Number keys: go to that channel in this group, or in its own group if it isn't in this one.
+    val numbers = rememberNumberEntry(channels) { ch ->
+        val here = shown.indexOfFirst { it.id == ch.id }
+        if (here >= 0) row = here
+        else {
+            val g = if (groups.any { it.id == ch.categoryId }) ch.categoryId else ALL
+            group = g
+            row = channels.filter { inGroup(g, it) }.indexOfFirst { it.id == ch.id }.coerceAtLeast(0)
+        }
+        at = 0L; windowShift = 0
+    }
+
     // Back: guide → groups → menu → out of the app.
     BackHandler {
         when (panel) {
             Panel.None -> { groupPick = groups.indexOfFirst { it.id == group }.coerceAtLeast(0); panel = Panel.Groups }
-            Panel.Groups -> { menuPick = if (group == FAVOURITES) 1 else 0; panel = Panel.Menu }
+            Panel.Groups -> { menuPick = menuStart(); panel = Panel.Menu }
             Panel.Menu -> (context as? Activity)?.finish()
         }
     }
@@ -221,6 +239,7 @@ fun HomeScreen(
             .background(Palette.bg)
             .focusRequester(focus)
             .onPreviewKeyEvent { e ->
+                if (panel == Panel.None && numbers.onKey(e)) return@onPreviewKeyEvent true
                 val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                 // OK: a short press acts when it's let go; held, it adds or removes a favourite (guide only).
                 if (ok && panel == Panel.None) {
@@ -244,7 +263,7 @@ fun HomeScreen(
                             if (!step(-1)) { groupPick = groups.indexOfFirst { it.id == group }.coerceAtLeast(0); panel = Panel.Groups }
                             true
                         }
-                        Key.Menu -> { menuPick = if (group == FAVOURITES) 1 else 0; panel = Panel.Menu; true }
+                        Key.Menu -> { menuPick = menuStart(); panel = Panel.Menu; true }
                         else -> false
                     }
                     Panel.Groups -> when (e.key) {
@@ -253,7 +272,7 @@ fun HomeScreen(
                         Key.ChannelUp, Key.PageUp -> { groupPick = (groupPick - 8).coerceAtLeast(0); showGroup(groups[groupPick].id); true }
                         Key.ChannelDown, Key.PageDown -> { groupPick = (groupPick + 8).coerceAtMost(groups.lastIndex); showGroup(groups[groupPick].id); true }
                         Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { showGroup(groups[groupPick].id); panel = Panel.None; true }
-                        Key.DirectionLeft, Key.Menu -> { menuPick = if (group == FAVOURITES) 1 else 0; panel = Panel.Menu; true }
+                        Key.DirectionLeft, Key.Menu -> { menuPick = menuStart(); panel = Panel.Menu; true }
                         else -> false
                     }
                     Panel.Menu -> when (e.key) {
@@ -292,6 +311,7 @@ fun HomeScreen(
         val menuWidth by animateDpAsState(if (menuOpen) MENU else RAIL, tween(180), label = "menu")
         if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
         if (menuOpen || menuWidth > RAIL) MenuCard(menuPick, active, menuWidth, updateAvailable)
+        NumberBox(numbers, Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 28.dp))
     }
 }
 
