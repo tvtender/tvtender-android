@@ -95,7 +95,7 @@ fun SetupScreen(
             Column {
                 Text("Set up this TV", fontSize = 28.sp, color = Palette.text)
                 Text(
-                    "Type the server address and setup code from the person who runs TV Tender for you.",
+                    "This app connects to a TV Tender server. Type its address and the setup code from the person who runs it for you.",
                     fontSize = 16.sp, color = Palette.muted,
                 )
             }
@@ -109,7 +109,7 @@ fun SetupScreen(
             Text(
                 when {
                     scanning -> "Looking for TV Tender on your network…"
-                    found.isEmpty() -> "No TV Tender server found on this network"
+                    found.isEmpty() -> "No TV Tender server found on this network. Don't have one? See tvtender.app"
                     else -> "Found on your network"
                 },
                 fontSize = 15.sp, color = Palette.muted,
