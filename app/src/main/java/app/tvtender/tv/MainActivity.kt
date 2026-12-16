@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
         Speed.sinceStart("screen created")
         // Screenshots of single screens with made-up data:
         // `adb shell am start -n app.tvtender.tv/.MainActivity --es screen home` (or setup-found, setup-typed, setup-error).
+        if (BuildConfig.TEST_LOGIN) takeTestLogin()
         val screen = intent.getStringExtra("screen")
         setContent {
             TvTenderTheme {
@@ -98,6 +99,22 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+/**
+ * Test builds only (BuildConfig.TEST_LOGIN): signs in with a player login from the start command, for a
+ * server without setup codes:
+ * `adb shell am start -S -n app.tvtender.tv/.MainActivity --es login_server https://… --es login_user … --es login_pass …`
+ * Nothing about the login is logged.
+ */
+private fun ComponentActivity.takeTestLogin() {
+    val server = intent.getStringExtra("login_server")?.trim()?.trimEnd('/') ?: return
+    val user = intent.getStringExtra("login_user") ?: return
+    val pass = intent.getStringExtra("login_pass") ?: return
+    val name = intent.getStringExtra("login_name") ?: "Test box"
+    LoginStore(applicationContext).save(app.tvtender.tv.data.SavedLogin(name, server, user, pass))
+    intent.removeExtra("login_pass")
+    android.util.Log.i("TvSpeed", "test login saved")
 }
 
 private const val BAD_CODE = "That code didn't work. Check it, or ask for a new one: codes work once and for 7 days."

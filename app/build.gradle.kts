@@ -45,6 +45,9 @@ android {
             "String", "UPDATE_URL",
             "\"" + ((findProperty("updateUrl") as String?) ?: "https://api.github.com/repos/tvtender/tvtender-android/releases/latest") + "\"",
         )
+        // Test boxes only (-PtestLogin=true): the app takes a player login from an adb command instead of a
+        // setup code. Never in builds given to anyone: any app on the TV could send that command.
+        buildConfigField("boolean", "TEST_LOGIN", (findProperty("testLogin") == "true").toString())
     }
 
     signingConfigs {
