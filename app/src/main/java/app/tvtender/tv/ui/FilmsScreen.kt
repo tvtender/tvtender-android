@@ -178,7 +178,7 @@ fun FilmsScreen(
             FilmCategories(groups, catPick, focused = true)
             Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
         }
-        Column(Modifier.weight(1f).fillMaxHeight().padding(start = if (area == Area.Categories) 28.dp else 48.dp, top = 20.dp, end = 28.dp)) {
+        Column(Modifier.weight(1f).fillMaxHeight().padding(start = if (area == Area.Categories) 28.dp else 48.dp, top = 20.dp, end = if (area == Area.Categories) 28.dp else 48.dp)) {
             FilmHeadline(focused, info)
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -271,25 +271,30 @@ fun clockText(ms: Long): String {
 @Composable
 private fun PosterGrid(films: List<Film>, pick: Int, active: Boolean, resume: Map<Int, Float>, watched: Set<Int>) {
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = (pick / COLS * COLS))
-    // Two rows on screen: keep the focused one in view.
-    LaunchedEffect(pick) {
-        val row = pick / COLS
-        val first = state.firstVisibleItemIndex / COLS
-        if (row < first) state.scrollToItem(row * COLS)
-        else if (row > first + 1) state.scrollToItem((row - 1) * COLS)
-    }
-    // Six posters across and two rows high: as big as both allow.
+    // Six posters across. Next to the categories they shrink so two whole rows fit;
+    // browsing (categories hidden) they fill the width and the rows scroll.
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val gap = 14.dp
+        val rowGap = 12.dp
+        val caption = 24.dp
         val byWidth = (maxWidth - gap * (COLS - 1)) / COLS
-        val byHeight = ((maxHeight - 12.dp) / 2 - 24.dp) * 2f / 3f
-        val cell = minOf(byWidth, byHeight)
+        val byHeight = ((maxHeight - rowGap) / 2 - caption) * 2f / 3f
+        val cell = if (active) byWidth else minOf(byWidth, byHeight)
+        val rowHeight = cell * 1.5f + caption + rowGap
+        val fit = ((maxHeight + rowGap) / rowHeight).toInt().coerceAtLeast(1)
+        // Keep the focused row wholly in view.
+        LaunchedEffect(pick, fit) {
+            val row = pick / COLS
+            val first = state.firstVisibleItemIndex / COLS
+            if (row < first) state.scrollToItem(row * COLS)
+            else if (row > first + fit - 1) state.scrollToItem((row - fit + 1) * COLS)
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(COLS),
             state = state,
             userScrollEnabled = false,
             horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(rowGap),
             modifier = Modifier.width(cell * COLS + gap * (COLS - 1)).fillMaxHeight(),
         ) {
             itemsIndexed(films, key = { _, f -> f.id }) { i, f ->
