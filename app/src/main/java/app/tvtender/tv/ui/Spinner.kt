@@ -7,11 +7,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +59,6 @@ fun LoadingOverlay(loading: Boolean, modifier: Modifier = Modifier, afterMs: Lon
     }
     if (!show) return
     Box(modifier, contentAlignment = Alignment.Center) {
-        Box(Modifier.background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(18.dp)) { Spinner() }
+        Spinner()
     }
 }
