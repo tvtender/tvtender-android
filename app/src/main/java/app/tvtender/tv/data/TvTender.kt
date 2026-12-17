@@ -46,6 +46,12 @@ internal val http: OkHttpClient = OkHttpClient.Builder()
     .readTimeout(20, TimeUnit.SECONDS)
     .build()
 
+/**
+ * For movie and series lists: TV Tender downloads the provider's whole list before it sends the first title,
+ * which can take a while on a slow provider. The server gives up after a minute without data from the provider.
+ */
+internal val listHttp: OkHttpClient = http.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
+
 sealed interface SetupResult {
     data class Ok(val login: SavedLogin) : SetupResult
     /** Wrong, used, cancelled or expired code. */

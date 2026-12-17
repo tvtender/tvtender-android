@@ -136,14 +136,27 @@ fun FilmsScreen(
     var gridPick by remember { mutableIntStateOf(0) }
     var placed by remember { mutableStateOf(startFilm == null) }
     var sort by remember { mutableStateOf(library.sort) }
-    LaunchedEffect(catId) {
+    // The category's list couldn't be loaded; OK asks again (bumps [attempt]).
+    var listFailed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(catId, attempt) {
         if (catId == null) return@LaunchedEffect
+        listFailed = false
         val ready = if (catId == CONTINUE) resume.map { it.film } else library.cached(catId)
         if (ready != null) films = ready
         else {
             films = null
             delay(300)
-            films = runCatching { library.films(catId) }.getOrDefault(emptyList())
+            // Not runCatching: moving to another category cancels this load, and a caught cancellation would
+            // write an empty list over the category that's showing by then.
+            films = try {
+                library.films(catId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                listFailed = true
+                emptyList()
+            }
         }
         if (!placed) {
             val shown = if (catId == CONTINUE) films.orEmpty() else library.sort.apply(films.orEmpty())
@@ -182,7 +195,10 @@ fun FilmsScreen(
                     Area.Categories -> when (e.key) {
                         Key.DirectionUp -> { if (catPick > 0) { catPick--; gridPick = 0 }; true }
                         Key.DirectionDown -> { if (catPick < groups.lastIndex) { catPick++; gridPick = 0 }; true }
-                        Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (list.isNotEmpty()) area = Area.Grid; true }
+                        Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            if (listFailed && e.key != Key.DirectionRight) attempt++ else if (list.isNotEmpty()) area = Area.Grid
+                            true
+                        }
                         Key.DirectionLeft -> { onBack(); true }
                         else -> false
                     }
@@ -240,6 +256,7 @@ fun FilmsScreen(
                 failed -> Note("Couldn't load the ${library.kind.plural}. Check the TV's internet connection.")
                 cats != null && groups.isEmpty() -> Note("No ${library.kind.plural} on this TV.")
                 films == null -> Note("Loading…")
+                listFailed -> Note("Couldn't load this category. Press OK to try again.")
                 list.isEmpty() -> Note("No ${library.kind.plural} in this category.")
                 else -> PosterGrid(list, gridPick, area == Area.Grid, area != Area.Categories, resumeById.mapValues { (_, p) -> p.fraction }, watched)
             }

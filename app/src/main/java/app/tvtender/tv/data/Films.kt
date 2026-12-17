@@ -211,7 +211,7 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
 
     private fun stream(extra: Map<String, String>, categoryId: String?): List<Film> {
         val out = ArrayList<Film>()
-        http.newCall(Request.Builder().url(url(kind.listAction, extra)).build()).execute().use { res ->
+        listHttp.newCall(Request.Builder().url(url(kind.listAction, extra)).build()).execute().use { res ->
             if (res.code == 401 || res.code == 403) throw LoginRefused()
             if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
             val body = res.body ?: return@use
