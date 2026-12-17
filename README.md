@@ -8,8 +8,8 @@ your TV Tender server, and when you change something there, the TV follows.
 Website: **[tvtender.app](https://tvtender.app)**
 
 > [!NOTE]
-> The app needs a TV Tender server with TV app support, which isn't in a server release yet. Until then,
-> use any Xtream Codes player (TiviMate, IPTV Smarters…) with the login TV Tender gives each TV.
+> The app needs TV Tender 0.9.0 or later, with **Settings → TV Tender apps** turned on. Older servers
+> work with any Xtream Codes player (TiviMate, IPTV Smarters…) and the login TV Tender gives each TV.
 
 > [!IMPORTANT]
 > **TV Tender does not host, provide, sell or link to any IPTV service, channels, streams or content.**
