@@ -4,8 +4,11 @@ import android.content.Context
 import android.util.JsonReader
 import android.util.JsonToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -13,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -108,7 +112,7 @@ data class SeriesInfo(val info: FilmInfo, val episodes: List<Episode>) {
  * answers with the categories the admin shows for this TV, and nothing at all when they're off for it.
  * Lists are kept for the app's run, so going back to a category doesn't load it again.
  */
-class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Movies) {
+class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Movies, dir: File? = null) {
     private val lists = ConcurrentHashMap<String, List<Film>>()
     private val infos = ConcurrentHashMap<Int, FilmInfo>()
     private val shows = ConcurrentHashMap<Int, SeriesInfo>()
@@ -159,16 +163,50 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
     @Volatile var sort: FilmSort = FilmSort.Default
 
     @Volatile private var everything: List<Film>? = null
+    private val allLock = Mutex()
+    /** The whole list as last downloaded, kept on the TV so Search has it at once on the next start. */
+    private val allFile = dir?.let { File(it, "titles-${kind.name.lowercase()}-${login.username}.json") }
 
     /**
-     * Every title this TV may see, for Search: one request for the whole list, read as a stream and kept while
-     * the app runs. TV Tender answers it from the categories the admin shows.
+     * Every title this TV may see, for Search: the copy kept on the TV when there is one (fresh() replaces it
+     * in the background), otherwise one request for the whole list. TV Tender answers it from the categories
+     * the admin shows.
      */
     suspend fun all(): List<Film> = withContext(Dispatchers.IO) {
         everything?.let { return@withContext it }
+        allLock.withLock {
+            everything?.let { return@withLock it }
+            val saved = allFile?.takeIf { it.exists() }?.let { f -> runCatching { json.decodeFromString<List<Film>>(f.readText()) }.getOrNull() }
+            saved?.also { everything = it } ?: download()
+        }
+    }
+
+    /**
+     * Downloads the whole list again, unless the copy on the TV is under [maxAgeMs] old. Called a little after
+     * the app opens, so Search is ready (and up to date) before anyone gets to it.
+     */
+    suspend fun fresh(maxAgeMs: Long) = withContext(Dispatchers.IO) {
+        allLock.withLock {
+            val f = allFile
+            if (f != null && f.exists() && System.currentTimeMillis() - f.lastModified() < maxAgeMs) {
+                if (everything == null) everything = runCatching { json.decodeFromString<List<Film>>(f.readText()) }.getOrNull()
+                if (everything != null) return@withLock
+            }
+            download()
+        }
+    }
+
+    private fun download(): List<Film> {
         val out = stream(emptyMap(), null)
         everything = out
-        out
+        allFile?.let { f ->
+            runCatching {
+                val tmp = File(f.path + ".tmp")
+                tmp.writeText(json.encodeToString(out))
+                tmp.renameTo(f)
+            }
+        }
+        return out
     }
 
     private fun stream(extra: Map<String, String>, categoryId: String?): List<Film> {

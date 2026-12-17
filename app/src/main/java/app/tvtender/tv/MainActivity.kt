@@ -188,14 +188,22 @@ private fun App(store: LoginStore) {
     LaunchedEffect(Unit) { update = Updates.check() }
     LaunchedEffect(screen) { if (screen !is Screen.Playing && screen !is Screen.Home && screen !is Screen.FilmPlaying && screen !is Screen.EpisodePlaying) player.stop() }
     // Films: the menu offers them when the server sends this TV any film categories.
-    val films = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it) } }
+    val films = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it, dir = context.filesDir) } }
     val filmProgress = remember(login) { login?.let { app.tvtender.tv.data.FilmProgressStore(context, it.username) } }
     var hasFilms by remember(login) { mutableStateOf(false) }
     LaunchedEffect(films) { hasFilms = films != null && runCatching { films.loadCategories().isNotEmpty() }.getOrDefault(false) }
-    val shows = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it, app.tvtender.tv.data.VodKind.Series) } }
+    val shows = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it, app.tvtender.tv.data.VodKind.Series, context.filesDir) } }
     val showProgress = remember(login) { login?.let { app.tvtender.tv.data.SeriesProgressStore(context, it.username) } }
     var hasSeries by remember(login) { mutableStateOf(false) }
     LaunchedEffect(shows) { hasSeries = shows != null && runCatching { shows.loadCategories().isNotEmpty() }.getOrDefault(false) }
+    // Search's movies and series: loaded once the TV has settled on a channel, at most once an hour, so the
+    // first search doesn't wait for thousands of titles.
+    LaunchedEffect(hasFilms, hasSeries) {
+        if (!hasFilms && !hasSeries) return@LaunchedEffect
+        kotlinx.coroutines.delay(10_000)
+        if (hasFilms) runCatching { films?.fresh(60 * 60_000L) }
+        if (hasSeries) runCatching { shows?.fresh(60 * 60_000L) }
+    }
     val toggleFavourite = { ch: Channel ->
         favourites = if (ch.id in favourites) favourites - ch.id else favourites + ch.id
         prefs?.favourites = favourites
