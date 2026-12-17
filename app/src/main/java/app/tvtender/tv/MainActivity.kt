@@ -57,6 +57,15 @@ import app.tvtender.tv.ui.tvPlayer
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** A Continue watching title chosen on the TV's home screen (Watch Next), to play once the channels are in. */
+    private val resume = mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(app.tvtender.tv.data.WatchNext.EXTRA)?.let { resume.value = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Speed.sinceStart("screen created")
@@ -66,6 +75,7 @@ class MainActivity : ComponentActivity() {
         app.tvtender.tv.data.GuideLook.load(this)
         app.tvtender.tv.data.AppTheme.load(this)
         val screen = intent.getStringExtra("screen")
+        resume.value = intent.getStringExtra(app.tvtender.tv.data.WatchNext.EXTRA)
         setContent {
             TvTenderTheme {
                 when (screen) {
@@ -106,7 +116,7 @@ class MainActivity : ComponentActivity() {
                         scanning = false, found = emptyList(), initialAddress = "tv.example.com", initialCode = "K7QF2M9Y", focusCode = true,
                         error = BAD_CODE,
                     )
-                    else -> App(LoginStore(applicationContext))
+                    else -> App(LoginStore(applicationContext), resume.value) { resume.value = null }
                 }
             }
         }
@@ -158,7 +168,7 @@ private sealed interface Screen {
 }
 
 @Composable
-private fun App(store: LoginStore) {
+private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> Unit = {}) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -195,11 +205,21 @@ private fun App(store: LoginStore) {
     val films = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it, dir = context.filesDir) } }
     val filmProgress = remember(login) { login?.let { app.tvtender.tv.data.FilmProgressStore(context, it.username) } }
     var hasFilms by remember(login) { mutableStateOf(false) }
-    LaunchedEffect(films) { hasFilms = films != null && runCatching { films.loadCategories().isNotEmpty() }.getOrDefault(false) }
+    var filmsKnown by remember(login) { mutableStateOf(false) }
+    LaunchedEffect(films) {
+        val r = runCatching { films?.loadCategories() }
+        hasFilms = r.getOrNull()?.isNotEmpty() == true
+        filmsKnown = r.isSuccess
+    }
     val shows = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it, app.tvtender.tv.data.VodKind.Series, context.filesDir) } }
     val showProgress = remember(login) { login?.let { app.tvtender.tv.data.SeriesProgressStore(context, it.username) } }
     var hasSeries by remember(login) { mutableStateOf(false) }
-    LaunchedEffect(shows) { hasSeries = shows != null && runCatching { shows.loadCategories().isNotEmpty() }.getOrDefault(false) }
+    var seriesKnown by remember(login) { mutableStateOf(false) }
+    LaunchedEffect(shows) {
+        val r = runCatching { shows?.loadCategories() }
+        hasSeries = r.getOrNull()?.isNotEmpty() == true
+        seriesKnown = r.isSuccess
+    }
     // Search's movies and series: loaded once the TV has settled on a channel, at most once an hour, so the
     // first search doesn't wait for thousands of titles.
     LaunchedEffect(hasFilms, hasSeries) {
@@ -213,6 +233,67 @@ private fun App(store: LoginStore) {
         val m = if (hasFilms) filmProgress?.continueWatching().orEmpty().map { app.tvtender.tv.ui.ContinueItem(it, false) } else emptyList()
         val t = if (hasSeries) showProgress?.records().orEmpty().map { app.tvtender.tv.ui.ContinueItem(it, true) } else emptyList()
         return (m + t).sortedByDescending { it.progress.at }
+    }
+    // A series' episode as saved, or (better) as its series lists it now, with the next one.
+    suspend fun episodes(c: app.tvtender.tv.ui.ContinueItem): Pair<app.tvtender.tv.data.Episode, app.tvtender.tv.data.Episode?> {
+        val p = c.progress
+        val saved = app.tvtender.tv.data.Episode(p.film.id, p.season, p.episode, p.film.name, p.film.ext)
+        val info = runCatching { shows?.series(c.title) }.getOrNull()
+        val ep = info?.episodes?.firstOrNull { it.id == p.film.id } ?: saved
+        return ep to info?.next(ep)
+    }
+    // Plays a Continue watching title; leaving the player comes back to Continue watching.
+    fun playContinue(lineup: Lineup, c: app.tvtender.tv.ui.ContinueItem, fromStart: Boolean) {
+        val back = Screen.Continue(lineup, c.key)
+        if (!c.isSeries) {
+            playerReturn = back
+            screen = Screen.FilmPlaying(lineup, c.title, c.title.categoryId, if (fromStart) 0 else c.progress.positionMs)
+            return
+        }
+        // The series' episodes load first, so the player knows which comes next.
+        scope.launch {
+            val (ep, next) = episodes(c)
+            playerReturn = back
+            screen = when {
+                c.upNext && next != null -> Screen.EpisodePlaying(lineup, c.title, c.title.categoryId, next, 0)
+                c.upNext -> Screen.SeriesPage(lineup, c.title, c.title.categoryId, ep.id).also { returnTo = back }
+                else -> Screen.EpisodePlaying(lineup, c.title, c.title.categoryId, ep, if (fromStart) 0 else c.progress.positionMs)
+            }
+        }
+    }
+    // The TV's own Continue watching row (Google TV home), kept the same as the app's. Updated when the player
+    // closes, when the app goes to the background, and when a title is removed.
+    fun syncWatchNext() {
+        if (!filmsKnown || !seriesKnown) return
+        scope.launch {
+            kotlinx.coroutines.delay(800) // the player saves its position as it closes
+            val entries = continueItems().map { c ->
+                val p = c.progress
+                val next = if (c.upNext) runCatching { episodes(c).second }.getOrNull() else null
+                app.tvtender.tv.data.WatchNext.Entry(
+                    key = c.key, series = c.isSeries, title = c.title.name, poster = c.title.poster,
+                    episodeTitle = if (c.upNext) next?.title else p.film.name,
+                    season = if (c.upNext) next?.season ?: 0 else p.season,
+                    episode = if (c.upNext) next?.number ?: 0 else p.episode,
+                    next = c.upNext, positionMs = p.positionMs, durationMs = if (c.upNext) (next?.durationSecs ?: 0) * 1000L else p.durationMs,
+                    at = p.at,
+                )
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.tvtender.tv.data.WatchNext.sync(context, entries) }
+        }
+    }
+    val inPlayer = screen is Screen.FilmPlaying || screen is Screen.EpisodePlaying
+    LaunchedEffect(inPlayer, filmsKnown, seriesKnown) { if (!inPlayer) syncWatchNext() }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { syncWatchNext() }
+    // A title chosen on the TV's home screen: played once the channels are in (straight away if they are).
+    LaunchedEffect(resumeKey, screen.lineupOrNull() != null) {
+        val key = resumeKey ?: return@LaunchedEffect
+        val lineup = screen.lineupOrNull() ?: return@LaunchedEffect
+        onResumed()
+        val m = filmProgress?.continueWatching().orEmpty().map { app.tvtender.tv.ui.ContinueItem(it, false) }
+        val t = showProgress?.records().orEmpty().map { app.tvtender.tv.ui.ContinueItem(it, true) }
+        val c = (m + t).firstOrNull { it.key == key }
+        if (c != null) playContinue(lineup, c, false) else screen = Screen.Continue(lineup)
     }
     val toggleFavourite = { ch: Channel ->
         favourites = if (ch.id in favourites) favourites - ch.id else favourites + ch.id
@@ -236,7 +317,7 @@ private fun App(store: LoginStore) {
         // Turning the TV on goes straight back to the channel last watched.
         fun first(lineup: Lineup): Screen {
             val last = lineup.channels.firstOrNull { it.id == prefs?.lastChannel }
-            return if (last != null && reload == 0) playOwnGroup(lineup, last) else Screen.Home(lineup)
+            return if (last != null && reload == 0 && resumeKey == null) playOwnGroup(lineup, last) else Screen.Home(lineup)
         }
         val saved = cache.read()?.let { (c, ch) -> Lineup(c, ch) }
         if (saved != null) {
@@ -417,46 +498,19 @@ private fun App(store: LoginStore) {
             )
         }
         is Screen.Continue -> {
-            val here = s
-            // A series' episode as saved, or (better) as its series lists it now, with the next one.
-            suspend fun episodes(c: app.tvtender.tv.ui.ContinueItem): Pair<app.tvtender.tv.data.Episode, app.tvtender.tv.data.Episode?> {
-                val p = c.progress
-                val saved = app.tvtender.tv.data.Episode(p.film.id, p.season, p.episode, p.film.name, p.film.ext)
-                val info = runCatching { shows?.series(c.title) }.getOrNull()
-                val ep = info?.episodes?.firstOrNull { it.id == p.film.id } ?: saved
-                return ep to info?.next(ep)
-            }
-            fun play(c: app.tvtender.tv.ui.ContinueItem, fromStart: Boolean) {
-                val back = Screen.Continue(here.lineup, c.key)
-                if (!c.isSeries) {
-                    playerReturn = back
-                    screen = Screen.FilmPlaying(here.lineup, c.title, c.title.categoryId, if (fromStart) 0 else c.progress.positionMs)
-                    return
-                }
-                // The series' episodes load first, so the player knows which comes next.
-                scope.launch {
-                    val (ep, next) = episodes(c)
-                    playerReturn = back
-                    screen = when {
-                        c.upNext && next != null -> Screen.EpisodePlaying(here.lineup, c.title, c.title.categoryId, next, 0)
-                        c.upNext -> Screen.SeriesPage(here.lineup, c.title, c.title.categoryId, ep.id).also { returnTo = back }
-                        else -> Screen.EpisodePlaying(here.lineup, c.title, c.title.categoryId, ep, if (fromStart) 0 else c.progress.positionMs)
-                    }
-                }
-            }
             app.tvtender.tv.ui.ContinueScreen(
                 items = remember { continueItems() },
                 startKey = s.key,
                 info = { c -> (if (c.isSeries) shows else films)?.info(c.title) },
                 nextEpisode = { c -> episodes(c).second },
-                onResume = { c -> play(c, false) },
-                onStartOver = { c -> play(c, true) },
+                onResume = { c -> playContinue(s.lineup, c, false) },
+                onStartOver = { c -> playContinue(s.lineup, c, true) },
                 onDetails = { c ->
                     returnTo = Screen.Continue(s.lineup, c.key)
                     screen = if (c.isSeries) Screen.SeriesPage(s.lineup, c.title, c.title.categoryId, c.progress.film.id)
                     else Screen.FilmPage(s.lineup, c.title, c.title.categoryId)
                 },
-                onRemove = { c -> if (c.isSeries) showProgress?.remove(c.title.id) else filmProgress?.clear(c.title.id) },
+                onRemove = { c -> if (c.isSeries) showProgress?.remove(c.title.id) else filmProgress?.clear(c.title.id); syncWatchNext() },
                 onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
             )
         }
@@ -518,6 +572,22 @@ private fun App(store: LoginStore) {
             )
         }
     }
+}
+
+/** The channel list a screen carries; null before the channels are in. */
+private fun Screen.lineupOrNull(): Lineup? = when (this) {
+    is Screen.Home -> lineup
+    is Screen.Playing -> lineup
+    is Screen.Settings -> lineup
+    is Screen.Search -> lineup
+    is Screen.Films -> lineup
+    is Screen.FilmPage -> lineup
+    is Screen.FilmPlaying -> lineup
+    is Screen.Series -> lineup
+    is Screen.SeriesPage -> lineup
+    is Screen.Continue -> lineup
+    is Screen.EpisodePlaying -> lineup
+    Screen.Setup, Screen.Loading, is Screen.Failed -> null
 }
 
 /** The same screen with a fresh channel list. The player keeps its Up/Down list until the next change. */
