@@ -65,12 +65,19 @@ import java.util.Date
 
 private const val MAX_RESULTS = 60
 
-private data class Found(val query: String, val channels: List<Channel>, val shows: List<Pair<Channel, Programme>>)
+private data class Found(val query: String, val channels: List<Channel>, val shows: List<Pair<Channel, Programme>>, val titles: List<VodHit>)
+
+/** A movie or a series that Search can find. */
+data class VodHit(val film: app.tvtender.tv.data.Film, val series: Boolean) {
+    /** The name as Search compares it, worked out once. */
+    internal val key = plain(film.name)
+}
 
 /**
  * Search from the menu: channels by name or number on the left, programmes in the guide (on now or later)
- * on the right. OK on a channel, or on a programme that's on now, plays it; a later programme opens the
- * guide on its channel.
+ * in the middle, and movies and series on the right when this TV gets them. OK on a channel, or on a
+ * programme that's on now, plays it; a later programme opens the guide on its channel; a movie or series
+ * opens its page.
  */
 @Composable
 fun SearchScreen(
@@ -80,6 +87,9 @@ fun SearchScreen(
     onGuide: (Channel) -> Unit = {},
     onBack: () -> Unit = {},
     initialQuery: String = "",
+    /** Every movie and series this TV may see, or null when it gets none. Loaded once, when Search opens. */
+    titles: (suspend () -> List<VodHit>)? = null,
+    onOpenTitle: (VodHit, query: String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
@@ -89,12 +99,19 @@ fun SearchScreen(
     val query = edit.text.trim()
     val now by produceState(System.currentTimeMillis()) { while (true) { delay(30_000); value = System.currentTimeMillis() } }
 
+    // Movies and series load in the background while the query is typed.
+    val index by produceState<List<VodHit>?>(null) {
+        val load = titles ?: return@produceState
+        value = runCatching { withContext(Dispatchers.Default) { load() } }.getOrDefault(emptyList())
+    }
+
     // Searched off the main thread, a moment after typing stops: the guide can hold tens of thousands of programmes.
-    val found by produceState<Found?>(null, query, channels) {
+    val found by produceState<Found?>(null, query, channels, index) {
         if (query.isEmpty()) { value = null; return@produceState }
         delay(200)
-        value = withContext(Dispatchers.Default) { search(query, channels, programmes, System.currentTimeMillis()) }
+        value = withContext(Dispatchers.Default) { search(query, channels, programmes, System.currentTimeMillis(), index.orEmpty()) }
     }
+    val hasTitles = titles != null
 
     val field = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
@@ -137,7 +154,8 @@ fun SearchScreen(
         when {
             query.isEmpty() -> Text("Type with the remote, then press Down to go to the results.", fontSize = 15.sp, color = Palette.muted)
             f == null -> {}
-            f.channels.isEmpty() && f.shows.isEmpty() -> Text("Nothing found for “$query”.", fontSize = 15.sp, color = Palette.muted)
+            f.channels.isEmpty() && f.shows.isEmpty() && f.titles.isEmpty() && (!hasTitles || index != null) ->
+                Text("Nothing found for “$query”.", fontSize = 15.sp, color = Palette.muted)
             else -> Row(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(1f)) {
                     Header("CHANNELS", f.channels.size)
@@ -156,8 +174,8 @@ fun SearchScreen(
                         }
                     }
                 }
-                Spacer(Modifier.width(32.dp))
-                Column(Modifier.weight(1.2f)) {
+                Spacer(Modifier.width(if (hasTitles) 24.dp else 32.dp))
+                Column(Modifier.weight(if (hasTitles) 1.1f else 1.2f)) {
                     Header("IN THE GUIDE", f.shows.size)
                     if (f.shows.isEmpty()) None(if (query.length < 2) "Type two letters or more for programs." else "No programs coming up match.")
                     LazyColumn(Modifier.fillMaxSize()) {
@@ -172,7 +190,34 @@ fun SearchScreen(
                                 )
                                 Text(p.title, fontSize = 16.sp, color = onFocus(focus), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 Spacer(Modifier.width(14.dp))
-                                Text(ch.name, fontSize = 14.sp, color = onFocus(focus, Palette.dim), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(150.dp))
+                                Text(ch.name, fontSize = 14.sp, color = onFocus(focus, Palette.dim), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(if (hasTitles) 110.dp else 150.dp))
+                            }
+                        }
+                    }
+                }
+                if (hasTitles) {
+                    Spacer(Modifier.width(24.dp))
+                    Column(Modifier.weight(1f)) {
+                        Header("MOVIES & SERIES", f.titles.size)
+                        when {
+                            index == null -> None("Loading movies and series…")
+                            f.titles.isEmpty() -> None(if (query.length < 2) "Type two letters or more for titles." else "No movies or series match.")
+                        }
+                        LazyColumn(Modifier.fillMaxSize()) {
+                            items(f.titles, key = { "${if (it.series) "s" else "m"}${it.film.id}" }) { hit ->
+                                TvRow({ onOpenTitle(hit, query) }, Modifier.fillMaxWidth(), height = 52.dp) { focus ->
+                                    Box(Modifier.size(width = 28.dp, height = 40.dp).background(Palette.panel2, RoundedCornerShape(2.dp))) {
+                                        hit.film.poster?.let { coil.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(hit.film.name, fontSize = 16.sp, color = onFocus(focus), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            listOfNotNull(if (hit.series) "Series" else "Movie", hit.film.year).joinToString("  ·  "),
+                                            fontSize = 12.sp, color = onFocus(focus, Palette.dim), maxLines = 1,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -208,7 +253,7 @@ private fun whenText(ms: Long, now: Long, timeFormat: java.text.DateFormat): Str
 /** Lower case without accents, so "cafe" finds "Café". */
 private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
 
-private fun search(query: String, channels: List<Channel>, programmes: (Channel) -> List<Programme>, now: Long): Found {
+private fun search(query: String, channels: List<Channel>, programmes: (Channel) -> List<Programme>, now: Long, index: List<VodHit>): Found {
     val q = plain(query)
     val number = query.toIntOrNull()
     // Channels: the number typed first, then names starting with the words, then names containing them.
@@ -221,5 +266,11 @@ private fun search(query: String, channels: List<Channel>, programmes: (Channel)
         .sortedBy { it.second.startMs }
         .take(MAX_RESULTS)
         .toList()
-    return Found(query, chans, shows)
+    // Movies and series: titles starting with the words first, then titles containing them.
+    val titles = if (q.length < 2) emptyList() else index.asSequence()
+        .filter { it.key.contains(q) }
+        .sortedBy { if (it.key.startsWith(q)) 0 else 1 }
+        .take(MAX_RESULTS)
+        .toList()
+    return Found(query, chans, shows, titles)
 }

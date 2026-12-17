@@ -26,7 +26,29 @@ data class Film(
     val year: String? = null,
     val ext: String = "mp4",
     val categoryId: String = "",
+    /** When the provider added it (seconds since 1970), for "Recently added"; 0 when it doesn't say. */
+    val added: Long = 0,
 )
+
+/** The orders a category's posters can be shown in. Default is the provider's own order. */
+enum class FilmSort(val label: String) {
+    Default("Default order"), AZ("A–Z"), Added("Recently added"), Rating("Top rated");
+
+    fun apply(list: List<Film>): List<Film> = when (this) {
+        Default -> list
+        // Each title's sort name is worked out once: thousands of titles, many comparisons each.
+        AZ -> list.map { it to sortName(it.name) }.sortedBy { it.second }.map { it.first }
+        Added -> list.sortedByDescending { it.added }
+        Rating -> list.sortedByDescending { it.rating?.toDoubleOrNull() ?: -1.0 }
+    }
+
+    val next: FilmSort get() = entries[(ordinal + 1) % entries.size]
+}
+
+private val ARTICLE = Regex("^(the|a|an)\\s+")
+
+/** "The Holdovers" files under H; leading quotes and dashes don't count. */
+private fun sortName(name: String): String = name.trimStart { !it.isLetterOrDigit() }.lowercase().replaceFirst(ARTICLE, "").trimStart { !it.isLetterOrDigit() }
 
 /** What get_vod_info (or get_series_info) adds: the plot and the rest of the details page. */
 data class FilmInfo(
@@ -128,8 +150,30 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
      */
     suspend fun films(categoryId: String): List<Film> = withContext(Dispatchers.IO) {
         lists[categoryId]?.let { return@withContext it }
+        val out = stream(mapOf("category_id" to categoryId), categoryId)
+        lists[categoryId] = out
+        out
+    }
+
+    /** The order the posters are in, kept while the app runs. */
+    @Volatile var sort: FilmSort = FilmSort.Default
+
+    @Volatile private var everything: List<Film>? = null
+
+    /**
+     * Every title this TV may see, for Search: one request for the whole list, read as a stream and kept while
+     * the app runs. TV Tender answers it from the categories the admin shows.
+     */
+    suspend fun all(): List<Film> = withContext(Dispatchers.IO) {
+        everything?.let { return@withContext it }
+        val out = stream(emptyMap(), null)
+        everything = out
+        out
+    }
+
+    private fun stream(extra: Map<String, String>, categoryId: String?): List<Film> {
         val out = ArrayList<Film>()
-        http.newCall(Request.Builder().url(url(kind.listAction, mapOf("category_id" to categoryId))).build()).execute().use { res ->
+        http.newCall(Request.Builder().url(url(kind.listAction, extra)).build()).execute().use { res ->
             if (res.code == 401 || res.code == 403) throw LoginRefused()
             if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
             val body = res.body ?: return@use
@@ -143,17 +187,18 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
                 r.endArray()
             }
         }
-        lists[categoryId] = out
-        out
+        return out
     }
 
-    private fun readFilm(r: JsonReader, categoryId: String): Film? {
+    private fun readFilm(r: JsonReader, categoryId: String?): Film? {
         var id: Int? = null
         var name = ""
         var poster: String? = null
         var rating: String? = null
         var year: String? = null
         var ext = "mp4"
+        var category = categoryId
+        var added = 0L
         r.beginObject()
         while (r.hasNext()) {
             val key = r.nextName()
@@ -166,11 +211,13 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
                 "year" -> if (!v.isNullOrBlank()) year = v
                 "releaseDate", "release_date" -> if (year == null) year = v?.take(4)?.takeIf { it.length == 4 && it.all(Char::isDigit) }
                 "container_extension" -> if (!v.isNullOrBlank()) ext = v
+                "category_id" -> if (category == null) category = v
+                "added", "last_modified" -> if (added == 0L) added = v?.toDoubleOrNull()?.toLong() ?: 0L
             }
         }
         r.endObject()
         val (clean, nameYear) = Titles.clean(name)
-        return id?.let { Film(it, clean, poster, rating.cleanRating(), year?.takeIf { it.isNotBlank() } ?: nameYear, ext, categoryId) }
+        return id?.let { Film(it, clean, poster, rating.cleanRating(), year?.takeIf { it.isNotBlank() } ?: nameYear, ext, category.orEmpty(), added) }
     }
 
     /** The details page's information, or null when the server has none (a hidden or removed film). */

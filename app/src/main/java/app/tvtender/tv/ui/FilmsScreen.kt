@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -79,17 +80,20 @@ import app.tvtender.tv.data.Category
 import app.tvtender.tv.data.Film
 import app.tvtender.tv.data.FilmInfo
 import app.tvtender.tv.data.FilmLibrary
+import app.tvtender.tv.data.FilmSort
 import app.tvtender.tv.data.FilmProgressStore
 import app.tvtender.tv.data.VodShelf
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Continue watching: the films this TV stopped part-way through, newest first. */
 const val CONTINUE = "continue"
 private const val COLS = 6
 
-private enum class Area { Categories, Grid }
+private enum class Area { Categories, Grid, Sort }
 
 /**
  * Films: categories on the left (like the guide's groups), a grid of posters on the right, and the focused
@@ -97,7 +101,9 @@ private enum class Area { Categories, Grid }
  *
  * Keys (handled here, like the home screen):
  * - Categories: Up/Down pick (the posters follow), OK or Right go to the posters, Back or Left close Films.
- * - Posters: arrows move, OK opens the film, Back (or Left on the first column) returns to the categories.
+ * - Posters: arrows move (holding Up or Down speeds up), OK opens the film, Back (or Left on the first column)
+ *   returns to the categories. Up from the top row reaches Sort.
+ * - Sort: OK, Left or Right change the order; Down or Back return to the posters.
  */
 @Composable
 fun FilmsScreen(
@@ -127,6 +133,7 @@ fun FilmsScreen(
     var films by remember { mutableStateOf<List<Film>?>(null) }
     var gridPick by remember { mutableIntStateOf(0) }
     var placed by remember { mutableStateOf(startFilm == null) }
+    var sort by remember { mutableStateOf(library.sort) }
     LaunchedEffect(catId) {
         if (catId == null) return@LaunchedEffect
         val ready = if (catId == CONTINUE) resume.map { it.film } else library.cached(catId)
@@ -136,9 +143,19 @@ fun FilmsScreen(
             delay(300)
             films = runCatching { library.films(catId) }.getOrDefault(emptyList())
         }
-        if (!placed) { gridPick = films.orEmpty().indexOfFirst { it.id == startFilm }.coerceAtLeast(0); placed = true }
+        if (!placed) {
+            val shown = if (catId == CONTINUE) films.orEmpty() else library.sort.apply(films.orEmpty())
+            gridPick = shown.indexOfFirst { it.id == startFilm }.coerceAtLeast(0)
+            placed = true
+        }
     }
-    val list = films.orEmpty()
+    val sortable = catId != CONTINUE
+    // Sorted off the main thread; the posters keep the last order until the new one is ready.
+    val list by produceState(films.orEmpty(), films, sort, sortable) {
+        val all = films.orEmpty()
+        value = if (!sortable || sort == FilmSort.Default) all else withContext(Dispatchers.Default) { sort.apply(all) }
+    }
+    fun resort(to: FilmSort) { sort = to; library.sort = to; gridPick = 0 }
     if (gridPick > list.lastIndex) gridPick = list.lastIndex.coerceAtLeast(0)
     val focused = if (area == Area.Grid) list.getOrNull(gridPick) else list.firstOrNull()
 
@@ -153,7 +170,7 @@ fun FilmsScreen(
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos { }; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect } }
-    BackHandler { if (area == Area.Grid) area = Area.Categories else onBack() }
+    BackHandler { when (area) { Area.Sort -> area = Area.Grid; Area.Grid -> area = Area.Categories; Area.Categories -> onBack() } }
 
     Row(
         Modifier.fillMaxSize().background(Palette.bg).focusRequester(focus)
@@ -167,12 +184,28 @@ fun FilmsScreen(
                         Key.DirectionLeft -> { onBack(); true }
                         else -> false
                     }
+                    Area.Sort -> when (e.key) {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.DirectionRight -> { resort(sort.next); true }
+                        Key.DirectionLeft -> { resort(FilmSort.entries[(sort.ordinal + FilmSort.entries.size - 1) % FilmSort.entries.size]); true }
+                        Key.DirectionDown -> { area = Area.Grid; true }
+                        else -> true
+                    }
                     Area.Grid -> when (e.key) {
                         Key.DirectionLeft -> { if (gridPick % COLS == 0) area = Area.Categories else gridPick--; true }
                         Key.DirectionRight -> { if (gridPick % COLS < COLS - 1 && gridPick < list.lastIndex) gridPick++; true }
-                        Key.DirectionUp -> { if (gridPick >= COLS) gridPick -= COLS; true }
+                        // Held down, Up and Down speed up: a row at a time, then two, then four.
+                        Key.DirectionUp -> {
+                            val rows = rowsFor(e.nativeKeyEvent.repeatCount)
+                            if (gridPick >= COLS) gridPick = (gridPick - rows * COLS).coerceAtLeast(gridPick % COLS)
+                            else if (sortable && e.nativeKeyEvent.repeatCount == 0) area = Area.Sort
+                            true
+                        }
                         // Down from a row with nothing straight below goes to the last film.
-                        Key.DirectionDown -> { if (gridPick / COLS < list.lastIndex / COLS) gridPick = (gridPick + COLS).coerceAtMost(list.lastIndex); true }
+                        Key.DirectionDown -> {
+                            val rows = rowsFor(e.nativeKeyEvent.repeatCount)
+                            if (gridPick / COLS < list.lastIndex / COLS) gridPick = (gridPick + rows * COLS).coerceAtMost(list.lastIndex)
+                            true
+                        }
                         Key.ChannelUp, Key.PageUp -> { gridPick = (gridPick - 2 * COLS).coerceAtLeast(gridPick % COLS); true }
                         Key.ChannelDown, Key.PageDown -> { gridPick = (gridPick + 2 * COLS).coerceAtMost(list.lastIndex); true }
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { list.getOrNull(gridPick)?.let { f -> onOpen(f, catId ?: "") }; true }
@@ -192,11 +225,13 @@ fun FilmsScreen(
         Column(Modifier.fillMaxSize().padding(start = if (area == Area.Categories) 28.dp else 48.dp, top = 20.dp, end = if (area == Area.Categories) 28.dp else 48.dp)) {
             FilmHeadline(focused, info)
             Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (area == Area.Grid) { Text("◂ ", fontSize = 13.sp, color = Palette.dim) }
+            Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (area != Area.Categories) { Text("◂ ", fontSize = 13.sp, color = Palette.dim) }
                 Text(groups.getOrNull(catPick)?.name.orEmpty(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Spacer(Modifier.width(10.dp))
                 if (films != null) Text(library.kind.count(list.size), fontSize = 13.sp, color = Palette.dim)
+                Spacer(Modifier.weight(1f))
+                if (sortable && list.size > 1) SortChip(sort, area == Area.Sort)
             }
             Spacer(Modifier.height(10.dp))
             when {
@@ -204,10 +239,28 @@ fun FilmsScreen(
                 cats != null && groups.isEmpty() -> Note("No ${library.kind.plural} on this TV.")
                 films == null -> Note("Loading…")
                 list.isEmpty() -> Note("No ${library.kind.plural} in this category.")
-                else -> PosterGrid(list, gridPick, area == Area.Grid, resumeById.mapValues { (_, p) -> p.fraction }, watched)
+                else -> PosterGrid(list, gridPick, area == Area.Grid, area != Area.Categories, resumeById.mapValues { (_, p) -> p.fraction }, watched)
             }
         }
         }
+    }
+}
+
+/** Up and Down held: how many rows each repeat moves. */
+private fun rowsFor(repeat: Int) = when { repeat >= 20 -> 4; repeat >= 6 -> 2; else -> 1 }
+
+/** "Sort: A–Z" at the right of the category's name; Up from the top row reaches it. */
+@Composable
+private fun SortChip(sort: FilmSort, on: Boolean) {
+    val shape = RoundedCornerShape(15.dp)
+    Row(
+        Modifier.height(30.dp).clip(shape).background(if (on) Palette.highlight else Palette.panel2)
+            .border(1.dp, if (on) Color.Transparent else Palette.border, shape).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Sort", fontSize = 13.sp, color = if (on) Palette.onHighlightMuted else Palette.dim)
+        Spacer(Modifier.width(8.dp))
+        Text(if (on) "◂  ${sort.label}  ▸" else sort.label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (on) Palette.onHighlight else Palette.text)
     }
 }
 
@@ -300,7 +353,7 @@ fun clockText(ms: Long): String {
 }
 
 @Composable
-private fun PosterGrid(films: List<Film>, pick: Int, active: Boolean, resume: Map<Int, Float>, watched: Set<Int>) {
+private fun PosterGrid(films: List<Film>, pick: Int, active: Boolean, wide: Boolean, resume: Map<Int, Float>, watched: Set<Int>) {
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = (pick / COLS * COLS))
     // Six posters across. Next to the categories they shrink so two whole rows fit;
     // browsing (categories hidden) they fill the width and the rows scroll.
@@ -310,7 +363,7 @@ private fun PosterGrid(films: List<Film>, pick: Int, active: Boolean, resume: Ma
         val caption = 24.dp
         val byWidth = (maxWidth - gap * (COLS - 1)) / COLS
         val byHeight = ((maxHeight - rowGap) / 2 - caption) * 2f / 3f
-        val cell = if (active) byWidth else minOf(byWidth, byHeight)
+        val cell = if (wide) byWidth else minOf(byWidth, byHeight)
         val rowHeight = cell * 1.5f + caption + rowGap
         val fit = ((maxHeight + rowGap) / rowHeight).toInt().coerceAtLeast(1)
         // Keep the focused row wholly in view.
@@ -457,8 +510,8 @@ fun FilmPlayerScreen(
     upNext: String? = null,
     /** A second line under the title (an episode's "S2 E3 · The Crossing"). */
     subtitle: String? = null,
-    /** The details line (year, length, rating, genre), loaded when the player opens. */
-    details: suspend () -> String? = { null },
+    /** The details line, plot and backdrop, loaded when the player opens. */
+    details: suspend () -> PlayerDetails? = { null },
 ) {
     val scope = rememberCoroutineScope()
     var pos by remember { mutableLongStateOf(startMs) }
@@ -478,8 +531,11 @@ fun FilmPlayerScreen(
     var nextChoice by remember { mutableIntStateOf(0) } // 0 Play now, 1 Cancel
     // The bar's buttons: which one is highlighted, or null while Left and Right skip.
     var btn by remember { mutableStateOf<Int?>(null) }
-    var meta by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { meta = runCatching { details() }.getOrNull()?.takeIf { it.isNotBlank() } }
+    var about by remember { mutableStateOf<PlayerDetails?>(null) }
+    LaunchedEffect(Unit) { about = runCatching { details() }.getOrNull() }
+    val meta = about?.meta?.takeIf { it.isNotBlank() }
+    // When the film was paused (0 while it plays). Paused for a while, the backdrop takes the frozen picture's place.
+    var pausedSince by remember { mutableLongStateOf(0L) }
 
     fun save() { if (dur > 0) onSave(player.currentPosition, dur) }
     fun goNext() { nextAt = null; if (dur > 0) onSave(dur, dur); onEnded() }
@@ -528,6 +584,8 @@ fun FilmPlayerScreen(
             // The closing seconds of an episode: count down to the next one.
             if (upNext != null && !nextCancelled && nextAt == null && playing && dur > 60_000 && dur - pos <= 12_000) nextAt = clock + 10_000
             nextAt?.let { if (clock >= it) goNext() }
+            val stopped = !playing && !loading && !failed
+            if (!stopped) pausedSince = 0L else if (pausedSince == 0L) pausedSince = clock
             // The buttons go away with the bar while the film plays.
             if (btn != null && playing && clock > showUntil && panel == FilmPanel.None) btn = null
         }
@@ -595,6 +653,7 @@ fun FilmPlayerScreen(
                 false
             }
             .onKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown && pausedSince != 0L) pausedSince = System.currentTimeMillis()
                 if (e.type != KeyEventType.KeyDown || panel != FilmPanel.None) return@onKeyEvent false
                 if (nextAt != null) return@onKeyEvent when (e.key) {
                     Key.DirectionLeft, Key.DirectionRight -> { nextChoice = 1 - nextChoice; true }
@@ -628,6 +687,17 @@ fun FilmPlayerScreen(
             .focusable(),
     ) {
         VideoSurface(player, Modifier.fillMaxSize())
+        val idle = pausedSince != 0L && clock - pausedSince > PAUSED_BACKDROP_MS && panel == FilmPanel.None && nextAt == null
+        androidx.compose.animation.AnimatedVisibility(
+            idle && about?.backdrop != null,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(1200)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(300)),
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                AsyncImage(about?.backdrop, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
+            }
+        }
         if (panel == FilmPanel.None) LoadingOverlay(loading && !failed, Modifier.fillMaxSize())
         val paused = !playing && !loading && !failed
         val counting = nextAt
@@ -641,7 +711,7 @@ fun FilmPlayerScreen(
                 Text(time.format(java.util.Date(clock)), fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = 56.dp))
             }
             FilmBar(
-                title = film.name, subtitle = subtitle, meta = meta, pos = at, dur = dur, buffered = buffered, failed = failed,
+                title = film.name, subtitle = subtitle, meta = meta, plot = about?.plot?.takeIf { paused && it.isNotBlank() }, pos = at, dur = dur, buffered = buffered, failed = failed,
                 endsAt = if (dur > 0) "Ends at " + time.format(java.util.Date(clock + (dur - at))) else null,
                 ctls = ctls, focused = btn?.coerceAtMost(ctls.lastIndex), playing = playing || loading,
                 nextTag = upNext?.substringBefore("  ·  "),
@@ -692,13 +762,19 @@ private fun NextUp(label: String, seconds: Int, choice: Int, modifier: Modifier)
     }
 }
 
+/** What the player shows about the title: the details line, and, while paused, the plot and backdrop. */
+data class PlayerDetails(val meta: String? = null, val plot: String? = null, val backdrop: String? = null)
+
+/** Paused this long, the backdrop fades in over the frozen picture. */
+private const val PAUSED_BACKDROP_MS = 3 * 60_000L
+
 /** The player's buttons, left to right. */
 private enum class Ctl { Back, PlayPause, Fwd, StartOver, Next, Subtitles, Audio }
 
 /** The bar over the bottom of a film: title, details, progress, the end time and the buttons. */
 @Composable
 private fun FilmBar(
-    title: String, subtitle: String?, meta: String?, pos: Long, dur: Long, buffered: Long, failed: Boolean,
+    title: String, subtitle: String?, meta: String?, plot: String?, pos: Long, dur: Long, buffered: Long, failed: Boolean,
     endsAt: String?, ctls: List<Ctl>, focused: Int?, playing: Boolean, nextTag: String?, subtitles: String, audio: String,
     modifier: Modifier,
 ) {
@@ -707,6 +783,11 @@ private fun FilmBar(
             Text(title, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, fontSize = 16.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             if (meta != null) Text(meta, fontSize = 14.sp, color = Color.White.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            // Paused: what it's about.
+            if (plot != null) Text(
+                plot, fontSize = 15.sp, lineHeight = 21.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 10.dp).widthIn(max = 760.dp),
+            )
             if (failed) Text("Couldn't play this. Press OK to try again.", fontSize = 14.sp, color = Palette.amber, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.height(14.dp))
             Box(Modifier.fillMaxWidth().height(10.dp), contentAlignment = Alignment.CenterStart) {

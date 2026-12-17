@@ -143,7 +143,7 @@ private sealed interface Screen {
     data class Playing(val lineup: Lineup, val list: List<Channel>, val channel: Channel, val category: String) : Screen
     data class Settings(val lineup: Lineup) : Screen
     /** Search from the menu; Back returns to the menu over [category] and [channel]. */
-    data class Search(val lineup: Lineup, val category: String, val channel: Int?) : Screen
+    data class Search(val lineup: Lineup, val category: String, val channel: Int?, val query: String = "") : Screen
     data class Failed(val message: String) : Screen
     /** Films, at [category] and [film] (coming back from a film's page). */
     data class Films(val lineup: Lineup, val category: String? = null, val film: Int? = null) : Screen
@@ -163,6 +163,8 @@ private fun App(store: LoginStore) {
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     var login by remember { mutableStateOf(store.load()) }
     var screen by remember { mutableStateOf<Screen>(if (login == null) Screen.Setup else Screen.Loading) }
+    // Where Back from a movie's or series' page goes when Search opened it (otherwise: its category).
+    var returnTo by remember { mutableStateOf<Screen?>(null) }
     var setupError by remember { mutableStateOf<String?>(null) }
     var addressError by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -321,7 +323,7 @@ private fun App(store: LoginStore) {
             val store = filmProgress ?: return
             FilmsScreen(
                 lib, store, s.category, s.film,
-                onOpen = { f, cat -> screen = Screen.FilmPage(s.lineup, f, cat) },
+                onOpen = { f, cat -> returnTo = null; screen = Screen.FilmPage(s.lineup, f, cat) },
                 onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
             )
         }
@@ -331,7 +333,7 @@ private fun App(store: LoginStore) {
             FilmDetailsScreen(
                 lib, store, s.film,
                 onPlay = { from -> screen = Screen.FilmPlaying(s.lineup, s.film, s.category, from) },
-                onBack = { screen = Screen.Films(s.lineup, s.category, s.film.id) },
+                onBack = { screen = returnTo ?: Screen.Films(s.lineup, s.category, s.film.id); returnTo = null },
             )
         }
         is Screen.FilmPlaying -> key(s.film.id) {
@@ -341,7 +343,10 @@ private fun App(store: LoginStore) {
                 player, lib.url(s.film), s.film, s.startMs,
                 onSave = { p, d -> store.save(s.film, p, d) },
                 onExit = { screen = Screen.FilmPage(s.lineup, s.film, s.category) },
-                details = { app.tvtender.tv.ui.metaLine(s.film, lib.info(s.film)) },
+                details = {
+                    val i = lib.info(s.film)
+                    app.tvtender.tv.ui.PlayerDetails(app.tvtender.tv.ui.metaLine(s.film, i), i?.plot, i?.backdrop)
+                },
             )
         }
         is Screen.Series -> {
@@ -349,7 +354,7 @@ private fun App(store: LoginStore) {
             val store = showProgress ?: return
             FilmsScreen(
                 lib, store, s.category, s.series,
-                onOpen = { f, cat -> screen = Screen.SeriesPage(s.lineup, f, cat) },
+                onOpen = { f, cat -> returnTo = null; screen = Screen.SeriesPage(s.lineup, f, cat) },
                 onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
             )
         }
@@ -359,7 +364,7 @@ private fun App(store: LoginStore) {
             app.tvtender.tv.ui.SeriesScreen(
                 lib, store, s.series, s.episode,
                 onPlay = { ep, from -> screen = Screen.EpisodePlaying(s.lineup, s.series, s.category, ep, from) },
-                onBack = { screen = Screen.Series(s.lineup, s.category, s.series.id) },
+                onBack = { screen = returnTo ?: Screen.Series(s.lineup, s.category, s.series.id); returnTo = null },
             )
         }
         is Screen.EpisodePlaying -> key(s.episode.id) {
@@ -378,11 +383,15 @@ private fun App(store: LoginStore) {
                 subtitle = "S${ep.season} E${ep.number}" + if (ep.title.isNotBlank()) "  ·  ${ep.title}" else "",
                 details = {
                     val i = lib.cachedSeries(s.series.id)?.info
-                    listOfNotNull(
-                        i?.year ?: s.series.year,
-                        ep.durationSecs.takeIf { it > 0 }?.let { app.tvtender.tv.ui.lengthText(it) },
-                        i?.genre?.takeIf { it.isNotBlank() },
-                    ).joinToString("  ·  ")
+                    app.tvtender.tv.ui.PlayerDetails(
+                        listOfNotNull(
+                            i?.year ?: s.series.year,
+                            ep.durationSecs.takeIf { it > 0 }?.let { app.tvtender.tv.ui.lengthText(it) },
+                            i?.genre?.takeIf { it.isNotBlank() },
+                        ).joinToString("  ·  "),
+                        ep.plot.takeIf { it.isNotBlank() } ?: i?.plot,
+                        i?.backdrop ?: ep.image,
+                    )
                 },
                 onEnded = { screen = next?.let { n -> Screen.EpisodePlaying(s.lineup, s.series, s.category, n, 0) } ?: Screen.SeriesPage(s.lineup, s.series, s.category, ep.id) },
             )
@@ -411,6 +420,19 @@ private fun App(store: LoginStore) {
             onPlay = { ch -> screen = playOwnGroup(s.lineup, ch) },
             onGuide = { ch -> screen = Screen.Home(s.lineup, ch.categoryId, ch.id) },
             onBack = { screen = Screen.Home(s.lineup, s.category, s.channel, Panel.Menu) },
+            initialQuery = s.query,
+            titles = if (hasFilms || hasSeries) {
+                {
+                    val m = if (hasFilms) films?.all().orEmpty().map { app.tvtender.tv.ui.VodHit(it, false) } else emptyList()
+                    val t = if (hasSeries) shows?.all().orEmpty().map { app.tvtender.tv.ui.VodHit(it, true) } else emptyList()
+                    m + t
+                }
+            } else null,
+            onOpenTitle = { hit, q ->
+                returnTo = s.copy(query = q)
+                screen = if (hit.series) Screen.SeriesPage(s.lineup, hit.film, hit.film.categoryId)
+                else Screen.FilmPage(s.lineup, hit.film, hit.film.categoryId)
+            },
         )
         is Screen.Playing -> key(s.channel.id, s.category) {
             val l = login ?: return
