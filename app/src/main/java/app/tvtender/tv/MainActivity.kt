@@ -206,19 +206,27 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     val filmProgress = remember(login) { login?.let { app.tvtender.tv.data.FilmProgressStore(context, it.username) } }
     var hasFilms by remember(login) { mutableStateOf(false) }
     var filmsKnown by remember(login) { mutableStateOf(false) }
+    // Asked again until the server answers: one failed request at start-up (Wi-Fi not up yet, a slow server)
+    // would otherwise hide Movies until the app is restarted.
     LaunchedEffect(films) {
-        val r = runCatching { films?.loadCategories() }
-        hasFilms = r.getOrNull()?.isNotEmpty() == true
-        filmsKnown = r.isSuccess
+        retryUntilAnswered {
+            val r = runCatching { films?.loadCategories() }
+            hasFilms = r.getOrNull()?.isNotEmpty() == true
+            filmsKnown = r.isSuccess
+            r.isSuccess
+        }
     }
     val shows = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it, app.tvtender.tv.data.VodKind.Series, context.filesDir) } }
     val showProgress = remember(login) { login?.let { app.tvtender.tv.data.SeriesProgressStore(context, it.username) } }
     var hasSeries by remember(login) { mutableStateOf(false) }
     var seriesKnown by remember(login) { mutableStateOf(false) }
     LaunchedEffect(shows) {
-        val r = runCatching { shows?.loadCategories() }
-        hasSeries = r.getOrNull()?.isNotEmpty() == true
-        seriesKnown = r.isSuccess
+        retryUntilAnswered {
+            val r = runCatching { shows?.loadCategories() }
+            hasSeries = r.getOrNull()?.isNotEmpty() == true
+            seriesKnown = r.isSuccess
+            r.isSuccess
+        }
     }
     // Search's movies and series: loaded once the TV has settled on a channel, at most once an hour, so the
     // first search doesn't wait for thousands of titles.
@@ -603,6 +611,15 @@ private fun Screen.withLineup(l: Lineup): Screen = when (this) {
 /** Plays [ch] with Up/Down moving through its own group. */
 private fun playOwnGroup(lineup: Lineup, ch: Channel): Screen =
     Screen.Playing(lineup, app.tvtender.tv.data.GuideLook.sorted(lineup.channels.filter { it.categoryId == ch.categoryId }), ch, ch.categoryId)
+
+/** Runs [attempt] until it returns true: again after 2 s, then 4, 8… up to once a minute. */
+private suspend fun retryUntilAnswered(attempt: suspend () -> Boolean) {
+    var wait = 2_000L
+    while (!attempt()) {
+        kotlinx.coroutines.delay(wait)
+        wait = (wait * 2).coerceAtMost(60_000L)
+    }
+}
 
 private fun appVersion(context: android.content.Context): String =
     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
