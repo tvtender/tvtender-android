@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -88,6 +89,7 @@ enum class Panel { None, Groups, Menu }
 
 private enum class MenuEntry(val label: String, val icon: ImageVector) {
     Favourites("Favorites", Icons.Filled.Star),
+    Continue("Continue watching", Icons.Filled.History),
     Search("Search", Icons.Filled.Search),
     LiveTv("Live TV", Icons.Filled.LiveTv),
     Films("Movies", Icons.Filled.Movie),
@@ -143,10 +145,13 @@ fun HomeScreen(
     /** This TV gets series: the menu has Series. */
     hasSeries: Boolean = false,
     onSeries: () -> Unit = {},
+    /** Movies and series part-way through: the menu has Continue watching, with this count. */
+    continueCount: Int = 0,
+    onContinue: () -> Unit = {},
 ) {
     // The menu's entries: Films only when this TV gets films.
-    val menu = remember(hasFilms, hasSeries) {
-        MenuEntry.entries.filter { (it != MenuEntry.Films || hasFilms) && (it != MenuEntry.Series || hasSeries) }
+    val menu = remember(hasFilms, hasSeries, continueCount > 0) {
+        MenuEntry.entries.filter { (it != MenuEntry.Films || hasFilms) && (it != MenuEntry.Series || hasSeries) && (it != MenuEntry.Continue || continueCount > 0) }
     }
     val context = LocalContext.current
     val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
@@ -222,6 +227,7 @@ fun HomeScreen(
             MenuEntry.Search -> onSearch(group, channel?.id)
             MenuEntry.LiveTv -> { showGroup(if (group == FAVOURITES) ALL else group); panel = Panel.None }
             MenuEntry.Favourites -> { showGroup(FAVOURITES); panel = Panel.None }
+            MenuEntry.Continue -> onContinue()
             MenuEntry.Films -> onFilms()
             MenuEntry.Series -> onSeries()
             MenuEntry.Settings -> onSettings()
@@ -329,7 +335,7 @@ fun HomeScreen(
         val dim by animateFloatAsState(if (menuOpen) 0.6f else 0f, tween(180), label = "dim")
         val menuWidth by animateDpAsState(if (menuOpen) MENU else RAIL, tween(180), label = "menu")
         if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
-        if (menuOpen || menuWidth > RAIL) MenuCard(menu, menuPick, active, menuWidth, updateAvailable)
+        if (menuOpen || menuWidth > RAIL) MenuCard(menu, menuPick, active, menuWidth, updateAvailable, continueCount)
         NumberBox(numbers, Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 28.dp))
     }
 }
@@ -611,7 +617,7 @@ private fun GroupsPanel(groups: List<Category>, pick: Int, current: String, focu
 }
 
 @Composable
-private fun MenuCard(menu: List<MenuEntry>, pick: Int, active: MenuEntry, width: Dp, updateAvailable: Boolean) {
+private fun MenuCard(menu: List<MenuEntry>, pick: Int, active: MenuEntry, width: Dp, updateAvailable: Boolean, continueCount: Int) {
     val shape = RoundedCornerShape(6.dp)
     // Icons sit at the rail's own positions: 4 + 6 + 7 = 17dp in (centred like the rail's), first item at RAIL_TOP.
     Column(
@@ -633,6 +639,10 @@ private fun MenuCard(menu: List<MenuEntry>, pick: Int, active: MenuEntry, width:
                 )
                 Spacer(Modifier.width(16.dp))
                 Text(e.label, fontSize = 16.sp, maxLines = 1, softWrap = false, color = when { on -> Palette.onHighlight; e == active -> Palette.text; else -> Palette.muted })
+                if (e == MenuEntry.Continue) {
+                    Spacer(Modifier.weight(1f))
+                    Text("$continueCount", fontSize = 13.sp, maxLines = 1, softWrap = false, color = if (on) Palette.onHighlightMuted else Palette.dim)
+                }
                 if (e == MenuEntry.Settings && updateAvailable) {
                     Spacer(Modifier.weight(1f))
                     Text("Update", fontSize = 13.sp, maxLines = 1, softWrap = false, color = if (on) Palette.onHighlightMuted else Palette.amber)

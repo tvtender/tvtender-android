@@ -152,6 +152,8 @@ private sealed interface Screen {
     /** Series, at [category] and [series] (coming back from a series' page). */
     data class Series(val lineup: Lineup, val category: String? = null, val series: Int? = null) : Screen
     data class SeriesPage(val lineup: Lineup, val series: app.tvtender.tv.data.Film, val category: String, val episode: Int? = null) : Screen
+    /** Continue watching, from the menu, at [key] (coming back from a title). */
+    data class Continue(val lineup: Lineup, val key: String? = null) : Screen
     data class EpisodePlaying(val lineup: Lineup, val series: app.tvtender.tv.data.Film, val category: String, val episode: app.tvtender.tv.data.Episode, val startMs: Long) : Screen
 }
 
@@ -165,6 +167,8 @@ private fun App(store: LoginStore) {
     var screen by remember { mutableStateOf<Screen>(if (login == null) Screen.Setup else Screen.Loading) }
     // Where Back from a movie's or series' page goes when Search opened it (otherwise: its category).
     var returnTo by remember { mutableStateOf<Screen?>(null) }
+    // Where leaving the player goes when Continue watching started it (otherwise: the title's page).
+    var playerReturn by remember { mutableStateOf<Screen?>(null) }
     var setupError by remember { mutableStateOf<String?>(null) }
     var addressError by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -203,6 +207,12 @@ private fun App(store: LoginStore) {
         kotlinx.coroutines.delay(10_000)
         if (hasFilms) runCatching { films?.fresh(60 * 60_000L) }
         if (hasSeries) runCatching { shows?.fresh(60 * 60_000L) }
+    }
+    // Continue watching: movies and series part-way through, newest first (only those this TV still gets).
+    fun continueItems(): List<app.tvtender.tv.ui.ContinueItem> {
+        val m = if (hasFilms) filmProgress?.continueWatching().orEmpty().map { app.tvtender.tv.ui.ContinueItem(it, false) } else emptyList()
+        val t = if (hasSeries) showProgress?.records().orEmpty().map { app.tvtender.tv.ui.ContinueItem(it, true) } else emptyList()
+        return (m + t).sortedByDescending { it.progress.at }
     }
     val toggleFavourite = { ch: Channel ->
         favourites = if (ch.id in favourites) favourites - ch.id else favourites + ch.id
@@ -324,6 +334,8 @@ private fun App(store: LoginStore) {
                 onFilms = { screen = Screen.Films(s.lineup) },
                 hasSeries = hasSeries,
                 onSeries = { screen = Screen.Series(s.lineup) },
+                continueCount = remember(s, hasFilms, hasSeries) { continueItems().size },
+                onContinue = { screen = Screen.Continue(s.lineup) },
             )
         }
         is Screen.Films -> {
@@ -340,7 +352,7 @@ private fun App(store: LoginStore) {
             val store = filmProgress ?: return
             FilmDetailsScreen(
                 lib, store, s.film,
-                onPlay = { from -> screen = Screen.FilmPlaying(s.lineup, s.film, s.category, from) },
+                onPlay = { from -> playerReturn = null; screen = Screen.FilmPlaying(s.lineup, s.film, s.category, from) },
                 onBack = { screen = returnTo ?: Screen.Films(s.lineup, s.category, s.film.id); returnTo = null },
             )
         }
@@ -350,7 +362,7 @@ private fun App(store: LoginStore) {
             FilmPlayerScreen(
                 player, lib.url(s.film), s.film, s.startMs,
                 onSave = { p, d -> store.save(s.film, p, d) },
-                onExit = { screen = Screen.FilmPage(s.lineup, s.film, s.category) },
+                onExit = { screen = playerReturn ?: Screen.FilmPage(s.lineup, s.film, s.category) },
                 details = {
                     val i = lib.info(s.film)
                     app.tvtender.tv.ui.PlayerDetails(app.tvtender.tv.ui.metaLine(s.film, i), i?.plot, i?.backdrop)
@@ -371,7 +383,7 @@ private fun App(store: LoginStore) {
             val store = showProgress ?: return
             app.tvtender.tv.ui.SeriesScreen(
                 lib, store, s.series, s.episode,
-                onPlay = { ep, from -> screen = Screen.EpisodePlaying(s.lineup, s.series, s.category, ep, from) },
+                onPlay = { ep, from -> playerReturn = null; screen = Screen.EpisodePlaying(s.lineup, s.series, s.category, ep, from) },
                 onBack = { screen = returnTo ?: Screen.Series(s.lineup, s.category, s.series.id); returnTo = null },
             )
         }
@@ -385,7 +397,7 @@ private fun App(store: LoginStore) {
                 app.tvtender.tv.data.Film(ep.id, s.series.name, s.series.poster, ext = ep.ext),
                 s.startMs,
                 onSave = { p, d -> store.save(s.series, ep, p, d, isLast = next == null) },
-                onExit = { screen = Screen.SeriesPage(s.lineup, s.series, s.category, ep.id) },
+                onExit = { screen = playerReturn ?: Screen.SeriesPage(s.lineup, s.series, s.category, ep.id) },
                 // The next episode plays straight on; after the last, back to the series.
                 upNext = next?.let { n -> "S${n.season} E${n.number}  ·  ${n.title}" },
                 subtitle = "S${ep.season} E${ep.number}" + if (ep.title.isNotBlank()) "  ·  ${ep.title}" else "",
@@ -401,7 +413,51 @@ private fun App(store: LoginStore) {
                         i?.backdrop ?: ep.image,
                     )
                 },
-                onEnded = { screen = next?.let { n -> Screen.EpisodePlaying(s.lineup, s.series, s.category, n, 0) } ?: Screen.SeriesPage(s.lineup, s.series, s.category, ep.id) },
+                onEnded = { screen = next?.let { n -> Screen.EpisodePlaying(s.lineup, s.series, s.category, n, 0) } ?: playerReturn ?: Screen.SeriesPage(s.lineup, s.series, s.category, ep.id) },
+            )
+        }
+        is Screen.Continue -> {
+            val here = s
+            // A series' episode as saved, or (better) as its series lists it now, with the next one.
+            suspend fun episodes(c: app.tvtender.tv.ui.ContinueItem): Pair<app.tvtender.tv.data.Episode, app.tvtender.tv.data.Episode?> {
+                val p = c.progress
+                val saved = app.tvtender.tv.data.Episode(p.film.id, p.season, p.episode, p.film.name, p.film.ext)
+                val info = runCatching { shows?.series(c.title) }.getOrNull()
+                val ep = info?.episodes?.firstOrNull { it.id == p.film.id } ?: saved
+                return ep to info?.next(ep)
+            }
+            fun play(c: app.tvtender.tv.ui.ContinueItem, fromStart: Boolean) {
+                val back = Screen.Continue(here.lineup, c.key)
+                if (!c.isSeries) {
+                    playerReturn = back
+                    screen = Screen.FilmPlaying(here.lineup, c.title, c.title.categoryId, if (fromStart) 0 else c.progress.positionMs)
+                    return
+                }
+                // The series' episodes load first, so the player knows which comes next.
+                scope.launch {
+                    val (ep, next) = episodes(c)
+                    playerReturn = back
+                    screen = when {
+                        c.upNext && next != null -> Screen.EpisodePlaying(here.lineup, c.title, c.title.categoryId, next, 0)
+                        c.upNext -> Screen.SeriesPage(here.lineup, c.title, c.title.categoryId, ep.id).also { returnTo = back }
+                        else -> Screen.EpisodePlaying(here.lineup, c.title, c.title.categoryId, ep, if (fromStart) 0 else c.progress.positionMs)
+                    }
+                }
+            }
+            app.tvtender.tv.ui.ContinueScreen(
+                items = remember { continueItems() },
+                startKey = s.key,
+                info = { c -> (if (c.isSeries) shows else films)?.info(c.title) },
+                nextEpisode = { c -> episodes(c).second },
+                onResume = { c -> play(c, false) },
+                onStartOver = { c -> play(c, true) },
+                onDetails = { c ->
+                    returnTo = Screen.Continue(s.lineup, c.key)
+                    screen = if (c.isSeries) Screen.SeriesPage(s.lineup, c.title, c.title.categoryId, c.progress.film.id)
+                    else Screen.FilmPage(s.lineup, c.title, c.title.categoryId)
+                },
+                onRemove = { c -> if (c.isSeries) showProgress?.remove(c.title.id) else filmProgress?.clear(c.title.id) },
+                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
             )
         }
         is Screen.Settings -> {
@@ -470,6 +526,7 @@ private fun Screen.withLineup(l: Lineup): Screen = when (this) {
     is Screen.Playing -> copy(lineup = l)
     is Screen.Settings -> copy(lineup = l)
     is Screen.Search -> copy(lineup = l)
+    is Screen.Continue -> copy(lineup = l)
     else -> this
 }
 

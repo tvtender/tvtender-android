@@ -269,7 +269,7 @@ private fun SortChip(sort: FilmSort, on: Boolean) {
  * left and below, so the text stays easy to read and the posters sit on plain background.
  */
 @Composable
-private fun HeadlineBackdrop(url: String?) {
+internal fun HeadlineBackdrop(url: String?) {
     androidx.compose.animation.Crossfade(url, animationSpec = androidx.compose.animation.core.tween(450), label = "backdrop") { u ->
         if (u == null) return@Crossfade
         Box(Modifier.fillMaxSize()) {

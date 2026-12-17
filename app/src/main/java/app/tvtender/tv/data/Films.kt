@@ -452,6 +452,16 @@ class SeriesProgressStore(context: Context, username: String) : VodShelf {
         p.series?.let { s -> p.copy(film = s.copy(name = Titles.clean(s.name).first), positionMs = if (p.finished) 0 else p.positionMs) }
     }
 
+    /** Each series' record as saved, newest first: [FilmProgress.film] is the episode, [FilmProgress.series] the series. */
+    fun records(): List<FilmProgress> = all().sortedByDescending { it.at }.mapNotNull { p ->
+        p.series?.let { s -> p.copy(series = s.copy(name = Titles.clean(s.name).first)) }
+    }
+
+    /** Remove from Continue watching: the series' record goes (its watched episodes keep their ticks). */
+    fun remove(seriesId: Int) {
+        prefs.edit().putString("shows", json.encodeToString(serializer, all().filter { it.series?.id != seriesId })).apply()
+    }
+
     fun save(show: Film, ep: Episode, positionMs: Long, durationMs: Long, isLast: Boolean) {
         val done = durationMs > 0 && positionMs >= durationMs * 0.95
         if (done) prefs.edit().putStringSet("watched", (watched + ep.id).map { it.toString() }.toSet()).apply()
