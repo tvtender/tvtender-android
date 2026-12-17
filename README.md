@@ -1,6 +1,6 @@
-# TV Tender for TV
+# TV Tender Player
 
-The TV app for [TV Tender](https://github.com/tvtender/tvtender), the self-hosted manager for IPTV
+TV Tender Player is the TV app for [TV Tender](https://github.com/tvtender/tvtender), the self-hosted manager for IPTV
 subscriptions you already pay for. It's a simple live TV player for Android TV, Google TV and Fire TV,
 made for people who shouldn't have to touch a settings menu: it gets its channels, groups and guide from
 your TV Tender server, and when you change something there, the TV follows.
@@ -23,10 +23,12 @@ Website: **[tvtender.app](https://tvtender.app)**
 - **Set up with a code.** The app finds TV Tender on the home network (or you type the address) and asks
   for a setup code from the person who runs the server. Nothing else to fill in.
 - **Guide first.** Opens on the channel you watched last, with a TV guide for each group, a preview with
-  sound, favourites and search.
+  sound, favorites and search.
 - **Remote-friendly.** Up/Down change channel, number keys jump straight to one, Left opens the channel
   list, Right goes back to the previous channel, OK shows what's on.
 - **Keeps playing.** Reconnects by itself after a dropped stream or lost internet.
+- **Movies & series** from the provider when the server has them turned on, with Continue watching
+  (also on the Google TV home screen).
 - **Opens when the TV turns on** (optional, in Settings).
 - **Updates itself.** Settings offers new versions from this repo's releases; the TV asks to confirm.
 
@@ -62,6 +64,6 @@ Maintainers: set `tvtenderVersion` in `gradle.properties`, commit, and push a ma
 builds, signs, checks the signature and publishes the release. A tag like `v0.2.0-rc.1` becomes a
 pre-release, which TVs aren't offered as an update.
 
-## Licence
+## License
 
 [GNU Affero General Public License v3.0](LICENSE), the same as the TV Tender server.

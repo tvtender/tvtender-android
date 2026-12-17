@@ -97,7 +97,7 @@ fun MockVodMenu() {
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Text("Back again to close TV Tender", fontSize = 12.sp, color = Palette.dim, modifier = Modifier.padding(horizontal = 14.dp))
+            Text("Back again to close the app", fontSize = 12.sp, color = Palette.dim, modifier = Modifier.padding(horizontal = 14.dp))
         }
     }
 }

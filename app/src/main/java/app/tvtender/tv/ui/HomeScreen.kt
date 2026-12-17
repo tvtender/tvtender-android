@@ -650,7 +650,7 @@ private fun MenuCard(menu: List<MenuEntry>, pick: Int, active: MenuEntry, width:
             }
         }
         Spacer(Modifier.height(14.dp))
-        Text("Back again to close TV Tender", fontSize = 12.sp, maxLines = 1, softWrap = false, color = Palette.dim, modifier = Modifier.padding(horizontal = 14.dp))
+        Text("Back again to close the app", fontSize = 12.sp, maxLines = 1, softWrap = false, color = Palette.dim, modifier = Modifier.padding(horizontal = 14.dp))
     }
 }
 

@@ -91,4 +91,4 @@ jobs:
         run: |
           flags="--generate-notes"
           [ "$PRERELEASE" = true ] && flags="$flags --prerelease"
-          gh release create "$GITHUB_REF_NAME" "tvtender-tv-$VERSION.apk" --title "TV Tender for TV $VERSION" $flags
+          gh release create "$GITHUB_REF_NAME" "tvtender-tv-$VERSION.apk" --title "TV Tender Player $VERSION" $flags

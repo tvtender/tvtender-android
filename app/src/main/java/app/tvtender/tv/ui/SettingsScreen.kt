@@ -316,9 +316,9 @@ private fun UpdateSection(update: Updates.Available, focus: FocusRequester) {
     Text(
         when (val s = step) {
             UpdateStep.Offered -> "You're on ${app.tvtender.tv.BuildConfig.VERSION_NAME}. Installing takes a minute; the TV asks you to confirm."
-            UpdateStep.NeedsPermission -> "First, allow TV Tender to install apps: in the screen that opens, find TV Tender, switch it on, then press Back."
+            UpdateStep.NeedsPermission -> "First, allow TV Tender Player to install apps: in the screen that opens, find TV Tender Player, switch it on, then press Back."
             is UpdateStep.Downloading -> "Downloading… ${(s.done * 100).toInt()}%"
-            UpdateStep.Installing -> "Installing. Choose Update on the screen that opens. TV Tender closes while it updates; open it again afterwards."
+            UpdateStep.Installing -> "Installing. Choose Update on the screen that opens. TV Tender Player closes while it updates; open it again afterward."
             is UpdateStep.Problem -> s.message
         },
         fontSize = 14.sp, color = if (step is UpdateStep.Problem) Palette.amber else Palette.muted,
@@ -361,9 +361,9 @@ private fun StartOnBootSection(focus: FocusRequester) {
     Spacer(Modifier.height(4.dp))
     Text(
         when {
-            asking -> "First, allow TV Tender to display over other apps: in the screen that opens, find TV Tender, switch it on, then press Back."
-            on -> "When the box starts up, TV Tender opens by itself instead of the home screen."
-            else -> "TV Tender can open by itself when the box starts up, instead of the home screen."
+            asking -> "First, allow TV Tender Player to display over other apps: in the screen that opens, find TV Tender Player, switch it on, then press Back."
+            on -> "When the box starts up, TV Tender Player opens by itself instead of the home screen."
+            else -> "TV Tender Player can open by itself when the box starts up, instead of the home screen."
         },
         fontSize = 14.sp, color = Palette.muted,
     )
