@@ -520,6 +520,12 @@ fun FilmPlayerScreen(
     var playing by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
+    // What went wrong last, and how many quiet retries in a row: a dropped connection is tried again
+    // from the same spot before anything is shown, and without internet it waits to come back.
+    val online by rememberOnline(androidx.compose.ui.platform.LocalContext.current)
+    var trouble by remember { mutableStateOf<Trouble?>(null) }
+    var retries by remember { mutableIntStateOf(0) }
+    var steady by remember { mutableStateOf(false) }
     var seekTo by remember { mutableStateOf<Long?>(null) }
     var showUntil by remember { mutableLongStateOf(System.currentTimeMillis() + 4000) }
     var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -542,6 +548,7 @@ fun FilmPlayerScreen(
     fun cancelNext() { nextAt = null; nextCancelled = true }
     fun start(from: Long) {
         failed = false
+        trouble = null
         loading = true
         scope.launch {
             player.switchTo(url, force = true)
@@ -552,10 +559,20 @@ fun FilmPlayerScreen(
     LaunchedEffect(url) { player.volume = 1f; start(startMs) }
     DisposableEffect(player) {
         val l = object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) { failed = true; loading = false }
+            override fun onPlayerError(error: PlaybackException) {
+                val t = troubleOf(error, online)
+                // Type and status only: messages can hold the stream address, which carries the login.
+                val status = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+                android.util.Log.i("TvPlayback", "film error ${error.errorCodeName} ${status ?: ""} -> $t, retry ${retries + 1}")
+                trouble = t
+                steady = false
+                loading = false
+                // Retry quietly unless the TV can't play it at all, or three tries in a row have failed.
+                failed = t == Trouble.CantPlay || (t != Trouble.Offline && retries >= MAX_RETRIES)
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 loading = state == Player.STATE_BUFFERING
-                if (state == Player.STATE_READY) failed = false
+                if (state == Player.STATE_READY) { failed = false; trouble = null; steady = true }
                 if (state == Player.STATE_ENDED) {
                     if (upNext != null && !nextCancelled) {
                         if (nextAt == null) nextAt = System.currentTimeMillis() + 10_000
@@ -569,6 +586,17 @@ fun FilmPlayerScreen(
         player.addListener(l)
         onDispose { player.removeListener(l) }
     }
+    // The next quiet try, from where it stopped: after 2, 4, then 8 seconds, or as soon as the internet is back.
+    LaunchedEffect(trouble, retries, online, failed) {
+        val t = trouble ?: return@LaunchedEffect
+        if (!online) { trouble = Trouble.Offline; return@LaunchedEffect } // runs again when the TV reconnects
+        if (failed && t != Trouble.Offline) return@LaunchedEffect // waits for OK
+        delay(if (t == Trouble.Offline) 1_000L else 2_000L shl retries.coerceAtMost(2))
+        retries++
+        start(seekTo ?: pos)
+    }
+    // Playing steadily for a while: earlier hiccups no longer count.
+    LaunchedEffect(steady) { if (steady) { delay(30_000); retries = 0 } }
     // The clock for the bar, and the saved position.
     LaunchedEffect(Unit) {
         var lastSave = System.currentTimeMillis()
@@ -616,7 +644,7 @@ fun FilmPlayerScreen(
         Ctl.Audio.takeIf { audio.size > 1 },
     )
     fun playPause() {
-        if (failed) start(seekTo ?: pos)
+        if (failed) { retries = 0; start(seekTo ?: pos) }
         else if (player.isPlaying) player.pause() else player.play()
     }
 
@@ -698,12 +726,20 @@ fun FilmPlayerScreen(
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
             }
         }
-        if (panel == FilmPanel.None) LoadingOverlay(loading && !failed, Modifier.fillMaxSize())
+        if (panel == FilmPanel.None) LoadingOverlay((loading || trouble != null) && !failed && trouble != Trouble.Offline, Modifier.fillMaxSize())
         val paused = !playing && !loading && !failed
+        // Said only once the quiet retries are over (or straight away without internet).
+        val problem = when {
+            trouble == Trouble.Offline -> "This TV has lost its internet connection. It carries on by itself when it's back."
+            !failed -> null
+            trouble == Trouble.CantPlay -> "This won't play on this TV. Press Back to choose something else."
+            trouble == Trouble.Refused -> "The provider won't play this right now. Press OK to try again."
+            else -> "The provider isn't responding. Press OK to try again."
+        }
         val counting = nextAt
         if (counting != null && upNext != null) {
             NextUp(upNext, ((counting - clock + 999) / 1000).coerceAtLeast(0).toInt(), nextChoice, Modifier.align(Alignment.BottomEnd))
-        } else if ((paused || failed || btn != null || clock < showUntil || seekTo != null) && panel == FilmPanel.None) {
+        } else if ((paused || problem != null || btn != null || clock < showUntil || seekTo != null) && panel == FilmPanel.None) {
             val context = androidx.compose.ui.platform.LocalContext.current
             val time = remember(context) { android.text.format.DateFormat.getTimeFormat(context) }
             val at = seekTo ?: pos
@@ -711,7 +747,7 @@ fun FilmPlayerScreen(
                 Text(time.format(java.util.Date(clock)), fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = 56.dp))
             }
             FilmBar(
-                title = film.name, subtitle = subtitle, meta = meta, plot = about?.plot?.takeIf { paused && it.isNotBlank() }, pos = at, dur = dur, buffered = buffered, failed = failed,
+                title = film.name, subtitle = subtitle, meta = meta, plot = about?.plot?.takeIf { paused && it.isNotBlank() }, pos = at, dur = dur, buffered = buffered, problem = problem,
                 endsAt = if (dur > 0) "Ends at " + time.format(java.util.Date(clock + (dur - at))) else null,
                 ctls = ctls, focused = btn?.coerceAtMost(ctls.lastIndex), playing = playing || loading,
                 nextTag = upNext?.substringBefore("  ·  "),
@@ -768,13 +804,16 @@ data class PlayerDetails(val meta: String? = null, val plot: String? = null, val
 /** Paused this long, the backdrop fades in over the frozen picture. */
 private const val PAUSED_BACKDROP_MS = 3 * 60_000L
 
+/** Quiet tries after a failure before the player says so. */
+private const val MAX_RETRIES = 3
+
 /** The player's buttons, left to right. */
 private enum class Ctl { Back, PlayPause, Fwd, StartOver, Next, Subtitles, Audio }
 
 /** The bar over the bottom of a film: title, details, progress, the end time and the buttons. */
 @Composable
 private fun FilmBar(
-    title: String, subtitle: String?, meta: String?, plot: String?, pos: Long, dur: Long, buffered: Long, failed: Boolean,
+    title: String, subtitle: String?, meta: String?, plot: String?, pos: Long, dur: Long, buffered: Long, problem: String?,
     endsAt: String?, ctls: List<Ctl>, focused: Int?, playing: Boolean, nextTag: String?, subtitles: String, audio: String,
     modifier: Modifier,
 ) {
@@ -788,7 +827,7 @@ private fun FilmBar(
                 plot, fontSize = 15.sp, lineHeight = 21.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 3, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 10.dp).widthIn(max = 760.dp),
             )
-            if (failed) Text("Couldn't play this. Press OK to try again.", fontSize = 14.sp, color = Palette.amber, modifier = Modifier.padding(top = 6.dp))
+            if (problem != null) Text(problem, fontSize = 14.sp, color = Palette.amber, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.height(14.dp))
             Box(Modifier.fillMaxWidth().height(10.dp), contentAlignment = Alignment.CenterStart) {
                 Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.25f))) {

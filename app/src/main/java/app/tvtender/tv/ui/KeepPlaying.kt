@@ -181,7 +181,7 @@ fun keepPlaying(player: ExoPlayer, url: String): PlaybackState {
 }
 
 @OptIn(UnstableApi::class)
-private fun troubleOf(e: PlaybackException, online: Boolean): Trouble {
+internal fun troubleOf(e: PlaybackException, online: Boolean): Trouble {
     if (!online) return Trouble.Offline
     val http = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
     return when {
@@ -194,7 +194,7 @@ private fun troubleOf(e: PlaybackException, online: Boolean): Trouble {
 
 /** True while the TV has a network connection; changes as it drops and comes back. */
 @Composable
-private fun rememberOnline(context: Context): State<Boolean> {
+internal fun rememberOnline(context: Context): State<Boolean> {
     val cm = remember { context.getSystemService(ConnectivityManager::class.java) }
     val online = remember { mutableStateOf(cm?.activeNetwork != null) }
     DisposableEffect(cm) {
