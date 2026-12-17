@@ -453,7 +453,8 @@ fun FilmDetailsScreen(
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos { }; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
     BackHandler(onBack = onBack)
 
-    Box(Modifier.fillMaxSize().background(Palette.bg)) {
+    // Opened by OK going down on a poster: the same press coming up mustn't press Play.
+    Box(Modifier.fillMaxSize().ignoreOpeningOk().background(Palette.bg)) {
         info?.backdrop?.let { b ->
             AsyncImage(b, null, contentScale = ContentScale.Crop, alpha = 0.35f, modifier = Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Palette.bg, Palette.bg.copy(alpha = 0.85f), Palette.bg.copy(alpha = 0.3f)))))
