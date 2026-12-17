@@ -76,7 +76,9 @@ jobs:
           echo "Using $apksigner"
           out=$("$apksigner" verify --print-certs "tvtender-tv-$VERSION.apk" 2>&1) || true
           echo "$out"
-          got=$(echo "$out" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          # "Signer #1 certificate SHA-256 digest: …" (older build-tools) or "V2 Signer: certificate SHA-256 digest: …"
+          # (37+). Every signer listed must be the release key, so the distinct digests must be exactly that one.
+          got=$(echo "$out" | sed -n 's/^.*[Ss]igner.* certificate SHA-256 digest: //p' | sort -u | tr '\n' ' ' | sed 's/ $//')
           test "$got" = "$CERT_SHA256" || { echo "::error::The .apk is signed with $got, not the release key"; exit 1; }
       - name: Remove the key
         if: always()
