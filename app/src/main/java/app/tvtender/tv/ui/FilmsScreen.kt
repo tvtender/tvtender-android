@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -527,6 +529,12 @@ fun FilmPlayerScreen(
     var retries by remember { mutableIntStateOf(0) }
     var steady by remember { mutableStateOf(false) }
     var seekTo by remember { mutableStateOf<Long?>(null) }
+    // Holding Left or Right moves this marker instead of the film; letting go jumps there once.
+    var preview by remember { mutableStateOf<Long?>(null) }
+    // A Left or Right press waiting for its key-up: a short press skips 10 seconds (-1 back, 1 ahead).
+    var tap by remember { mutableIntStateOf(0) }
+    // Where the film was when the hold began: the marker is measured from here.
+    var holdFrom by remember { mutableLongStateOf(0L) }
     var showUntil by remember { mutableLongStateOf(System.currentTimeMillis() + 4000) }
     var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var panel by remember { mutableStateOf(FilmPanel.None) }
@@ -682,15 +690,24 @@ fun FilmPlayerScreen(
             }
             .onKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown && pausedSince != 0L) pausedSince = System.currentTimeMillis()
+                val dir = when (e.key) { Key.DirectionLeft, Key.MediaRewind -> -1; Key.DirectionRight, Key.MediaFastForward -> 1; else -> 0 }
+                // Left or Right let go: jump to the marker, or skip 10 seconds after a short press.
+                if (e.type == KeyEventType.KeyUp && dir != 0) {
+                    val target = preview
+                    return@onKeyEvent when {
+                        target != null -> { preview = null; tap = 0; seekBy(target - (seekTo ?: pos)); true }
+                        tap != 0 -> { seekBy(tap * 10_000L); tap = 0; true }
+                        else -> false
+                    }
+                }
                 if (e.type != KeyEventType.KeyDown || panel != FilmPanel.None) return@onKeyEvent false
                 if (nextAt != null) return@onKeyEvent when (e.key) {
                     Key.DirectionLeft, Key.DirectionRight -> { nextChoice = 1 - nextChoice; true }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (nextChoice == 0) goNext() else cancelNext(); true }
                     else -> true
                 }
-                // Holding Left or Right skips further each time: 10 s, then 30 s, then a minute.
                 val repeat = e.nativeKeyEvent.repeatCount
-                val step = when { repeat < 4 -> 10_000L; repeat < 12 -> 30_000L; else -> 60_000L }
+                val heldMs = e.nativeKeyEvent.eventTime - e.nativeKeyEvent.downTime
                 val open = btn?.coerceAtMost(ctls.lastIndex)
                 // The bar's buttons are up: Left and Right move between them, OK presses one.
                 if (open != null) when (e.key) {
@@ -706,8 +723,16 @@ fun FilmPlayerScreen(
                     Key.MediaPlayPause, Key.Spacebar -> { playPause(); wake(); true }
                     Key.MediaPlay -> { player.play(); true }
                     Key.MediaPause -> { player.pause(); wake(); true }
-                    Key.DirectionLeft, Key.MediaRewind -> { seekBy(-step); true }
-                    Key.DirectionRight, Key.MediaFastForward -> { seekBy(step); true }
+                    Key.DirectionLeft, Key.MediaRewind, Key.DirectionRight, Key.MediaFastForward -> {
+                        if (repeat == 0) tap = dir // decided on the key-up
+                        else {
+                            tap = 0
+                            if (preview == null) holdFrom = seekTo ?: pos
+                            preview = (holdFrom + dir * holdDistance(heldMs)).coerceIn(0, if (dur > 0) dur - 1000 else Long.MAX_VALUE)
+                            wake()
+                        }
+                        true
+                    }
                     Key.DirectionUp, Key.DirectionDown, Key.Info -> { btn = ctls.indexOf(Ctl.PlayPause); wake(); true }
                     else -> false
                 }
@@ -739,7 +764,7 @@ fun FilmPlayerScreen(
         val counting = nextAt
         if (counting != null && upNext != null) {
             NextUp(upNext, ((counting - clock + 999) / 1000).coerceAtLeast(0).toInt(), nextChoice, Modifier.align(Alignment.BottomEnd))
-        } else if ((paused || problem != null || btn != null || clock < showUntil || seekTo != null) && panel == FilmPanel.None) {
+        } else if ((paused || problem != null || preview != null || btn != null || clock < showUntil || seekTo != null) && panel == FilmPanel.None) {
             val context = androidx.compose.ui.platform.LocalContext.current
             val time = remember(context) { android.text.format.DateFormat.getTimeFormat(context) }
             val at = seekTo ?: pos
@@ -747,7 +772,7 @@ fun FilmPlayerScreen(
                 Text(time.format(java.util.Date(clock)), fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = 56.dp))
             }
             FilmBar(
-                title = film.name, subtitle = subtitle, meta = meta, plot = about?.plot?.takeIf { paused && it.isNotBlank() }, pos = at, dur = dur, buffered = buffered, problem = problem,
+                title = film.name, subtitle = subtitle, meta = meta, hideMeta = preview != null, plot = about?.plot?.takeIf { paused && it.isNotBlank() }, pos = at, dur = dur, buffered = buffered, preview = preview, problem = problem,
                 endsAt = if (dur > 0) "Ends at " + time.format(java.util.Date(clock + (dur - at))) else null,
                 ctls = ctls, focused = btn?.coerceAtMost(ctls.lastIndex), playing = playing || loading,
                 nextTag = upNext?.substringBefore("  ·  "),
@@ -804,6 +829,21 @@ data class PlayerDetails(val meta: String? = null, val plot: String? = null, val
 /** Paused this long, the backdrop fades in over the frozen picture. */
 private const val PAUSED_BACKDROP_MS = 3 * 60_000L
 
+/**
+ * How far the skip marker has moved after holding Left or Right for [heldMs]: slowly at first, so a short
+ * hold lands near (about a minute after 2 s), then faster (7 minutes after 5 s, then 5 minutes a second).
+ * Rounded to 10 seconds.
+ */
+internal fun holdDistance(heldMs: Long): Long {
+    val t = heldMs.coerceAtLeast(0)
+    val ms = when {
+        t <= 2_000 -> 10_000 + t * 25
+        t <= 5_000 -> 60_000 + (t - 2_000) * 120
+        else -> 420_000 + (t - 5_000) * 300
+    }
+    return ms / 10_000 * 10_000
+}
+
 /** Quiet tries after a failure before the player says so. */
 private const val MAX_RETRIES = 3
 
@@ -813,7 +853,7 @@ private enum class Ctl { Back, PlayPause, Fwd, StartOver, Next, Subtitles, Audio
 /** The bar over the bottom of a film: title, details, progress, the end time and the buttons. */
 @Composable
 private fun FilmBar(
-    title: String, subtitle: String?, meta: String?, plot: String?, pos: Long, dur: Long, buffered: Long, problem: String?,
+    title: String, subtitle: String?, meta: String?, hideMeta: Boolean, plot: String?, pos: Long, dur: Long, buffered: Long, preview: Long?, problem: String?,
     endsAt: String?, ctls: List<Ctl>, focused: Int?, playing: Boolean, nextTag: String?, subtitles: String, audio: String,
     modifier: Modifier,
 ) {
@@ -821,7 +861,8 @@ private fun FilmBar(
         Column(Modifier.fillMaxWidth().padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 32.dp)) {
             Text(title, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, fontSize = 16.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-            if (meta != null) Text(meta, fontSize = 14.sp, color = Color.White.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            // Under the marker's label while it's out: the line keeps its space so nothing moves.
+            if (meta != null) Text(meta, fontSize = 14.sp, color = Color.White.copy(alpha = if (hideMeta) 0f else 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             // Paused: what it's about.
             if (plot != null) Text(
                 plot, fontSize = 15.sp, lineHeight = 21.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 3, overflow = TextOverflow.Ellipsis,
@@ -834,13 +875,41 @@ private fun FilmBar(
                     if (dur > 0) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth((buffered.toFloat() / dur).coerceIn(0f, 1f)).background(Color.White.copy(alpha = 0.4f)))
                         Box(Modifier.fillMaxHeight().fillMaxWidth((pos.toFloat() / dur).coerceIn(0f, 1f)).background(Palette.accent))
+                        // The stretch the marker will jump over.
+                        if (preview != null) Row(Modifier.fillMaxSize()) {
+                            val a = (minOf(pos, preview).toFloat() / dur).coerceIn(0.0001f, 0.9998f)
+                            val b = (maxOf(pos, preview).toFloat() / dur).coerceIn(a + 0.0001f, 0.9999f)
+                            Spacer(Modifier.weight(a))
+                            Box(Modifier.weight(b - a).fillMaxHeight().background(Palette.accent.copy(alpha = 0.45f)))
+                            Spacer(Modifier.weight(1f - b))
+                        }
                     }
                 }
                 if (dur > 0) Row(Modifier.fillMaxWidth()) {
                     val f = (pos.toFloat() / dur).coerceIn(0.0001f, 0.9999f)
                     Spacer(Modifier.weight(f))
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White))
+                    // Where the film is: a hollow ring while the marker is out.
+                    if (preview == null) Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White))
+                    else Box(Modifier.size(10.dp).border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape))
                     Spacer(Modifier.weight(1f - f))
+                }
+                if (dur > 0 && preview != null) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(16.dp)) {
+                    val f = (preview.toFloat() / dur).coerceIn(0f, 1f)
+                    val x = maxWidth * f
+                    Box(Modifier.offset(x = x - 1.5.dp).width(3.dp).height(16.dp).clip(RoundedCornerShape(2.dp)).background(Color.White))
+                    // Where letting go lands, and how far that is.
+                    val w = 104.dp
+                    val ahead = preview >= pos
+                    Column(
+                        Modifier.offset(x = (x - w / 2).coerceIn(0.dp, maxWidth - w), y = (-44).dp).width(w).requiredHeight(56.dp)
+                            .clip(RoundedCornerShape(5.dp)).background(Color.White).padding(vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(clockText(preview), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111111))
+                        Text((if (ahead) "+" else "−") + clockText(kotlin.math.abs(preview - pos)), fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                            color = if (ahead) Color(0xFF3A8F55) else Color(0xFFC0583A))
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
