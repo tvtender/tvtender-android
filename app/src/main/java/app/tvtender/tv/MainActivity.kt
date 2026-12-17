@@ -21,6 +21,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -303,6 +309,45 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
         val c = (m + t).firstOrNull { it.key == key }
         if (c != null) playContinue(lineup, c, false) else screen = Screen.Continue(lineup)
     }
+    // Programme reminders: a minute before one starts, a card asks to switch to it. Only while the app is
+    // open and in front; nothing pops up over other apps.
+    val reminders = remember(login) { login?.let { app.tvtender.tv.data.Reminders(context, it.username) } }
+    var due by remember { mutableStateOf<app.tvtender.tv.data.Reminder?>(null) }
+    var duePick by remember { mutableStateOf(0) }
+    var dueKeyDown by remember { mutableStateOf(false) } // a key went down while the card showed (so its key-up is meant for it)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val lifeState by lifecycle.currentStateFlow.collectAsState()
+    val inFront = lifeState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    val hasLineup = screen.lineupOrNull() != null
+    LaunchedEffect(reminders, inFront, hasLineup, due, reminders?.all?.size) {
+        val r = reminders ?: return@LaunchedEffect
+        if (!inFront || !hasLineup || due != null) return@LaunchedEffect
+        while (true) {
+            val now = System.currentTimeMillis()
+            r.dropEnded(now)
+            val d = r.due(now)
+            if (d != null) {
+                r.remove(d.channelId, d.startMs)
+                val lineup = screen.lineupOrNull()
+                val watchingIt = (screen as? Screen.Playing)?.let { prefs?.lastChannel == d.channelId } == true
+                if (lineup?.channels?.any { it.id == d.channelId } == true && !watchingIt) {
+                    duePick = 0; dueKeyDown = false; due = d
+                    return@LaunchedEffect
+                }
+                continue
+            }
+            kotlinx.coroutines.delay(((r.nextDueAt() ?: (now + 60_000)) - now).coerceIn(1_000L, 60_000L))
+        }
+    }
+    // Unanswered, the card goes when the programme ends.
+    LaunchedEffect(due) { due?.let { kotlinx.coroutines.delay((it.endMs - System.currentTimeMillis()).coerceAtLeast(0)); due = null } }
+    fun answerReminder(watch: Boolean) {
+        val d = due ?: return
+        due = null
+        val lineup = screen.lineupOrNull() ?: return
+        if (watch) lineup.channels.firstOrNull { it.id == d.channelId }?.let { screen = playOwnGroup(lineup, it) }
+    }
+
     val toggleFavourite = { ch: Channel ->
         favourites = if (ch.id in favourites) favourites - ch.id else favourites + ch.id
         prefs?.favourites = favourites
@@ -356,6 +401,22 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
         }
     }
 
+    // The reminder card has every key while it shows; the screen behind keeps its focus.
+    Box(
+        Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+            if (due == null) return@onPreviewKeyEvent false
+            val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
+            if (down) dueKeyDown = true
+            when (e.key) {
+                Key.DirectionLeft -> if (down) duePick = 0
+                Key.DirectionRight -> if (down) duePick = 1
+                Key.Back -> if (!down && dueKeyDown) answerReminder(false)
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (!down && dueKeyDown) answerReminder(duePick == 0)
+                else -> {}
+            }
+            true
+        },
+    ) {
     when (val s = screen) {
         Screen.Setup -> SetupScreen(
             scanning = scanning,
@@ -419,6 +480,14 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                 onToggleFavourite = toggleFavourite,
                 onSettings = { screen = Screen.Settings(s.lineup) },
                 onSearch = { cat, ch -> screen = Screen.Search(s.lineup, cat, ch) },
+                hasReminder = { ch, p -> reminders?.all?.any { it.channelId == ch.id && it.startMs == p.startMs } == true },
+                onToggleReminder = { ch, p ->
+                    val r = reminders
+                    if (r != null) {
+                        if (r.has(ch.id, p.startMs)) r.remove(ch.id, p.startMs)
+                        else r.add(app.tvtender.tv.data.Reminder(ch.id, p.title, p.startMs, p.endMs))
+                    }
+                },
                 updateAvailable = update != null,
                 hasFilms = hasFilms,
                 onFilms = { screen = Screen.Films(s.lineup) },
@@ -580,6 +649,19 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                 onOtherChannel = { ch -> screen = playOwnGroup(s.lineup, ch) },
             )
         }
+    }
+    due?.let { d ->
+        val lineup = screen.lineupOrNull()
+        val ch = lineup?.channels?.firstOrNull { it.id == d.channelId }
+        if (ch != null) {
+            val watching = (screen as? Screen.Playing)?.let { lineup.channels.firstOrNull { c -> c.id == prefs?.lastChannel } }
+            val stay = watching?.name?.let { n -> "Stay on " + if (n.length > 22) n.take(21) + "…" else n } ?: "Not now"
+            app.tvtender.tv.ui.ReminderPopup(
+                ch, d.title, d.startMs, System.currentTimeMillis(), stay, duePick,
+                Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 75.dp),
+            )
+        }
+    }
     }
 }
 

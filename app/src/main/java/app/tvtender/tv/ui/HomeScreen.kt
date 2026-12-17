@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -116,7 +117,8 @@ private val ELAPSED_ON_HIGHLIGHT = Color(0xFFC4D1DE)
  * Keys (all handled here, not by Android's focus search, so they always do the same thing):
  * - Guide: Up/Down channel, Right/Left programme, channel or page keys a page, hold OK favourite.
  *   The preview stays on its channel while you move (like TiviMate): OK on another channel shows that one in
- *   the preview, OK on the previewed channel (or holding Back) watches it full screen.
+ *   the preview, OK on the previewed channel (or holding Back) watches it full screen. OK on a programme that
+ *   hasn't started opens its details: Remind me (or Cancel reminder) and Watch now.
  *   Back, or Left on the programme on now, opens the groups.
  * - Groups: Up/Down pick (the guide follows), OK or Right shows it. Back or Left opens the menu.
  * - Menu: Up/Down, OK. Right goes back to the groups. Back leaves the app.
@@ -152,6 +154,10 @@ fun HomeScreen(
     /** Movies and series part-way through: the menu has Continue watching, with this count. */
     continueCount: Int = 0,
     onContinue: () -> Unit = {},
+    /** A reminder is set for this programme: a bell on it in the guide. */
+    hasReminder: (Channel, Programme) -> Boolean = { _, _ -> false },
+    /** Remind me / Cancel reminder on a programme's details. */
+    onToggleReminder: (Channel, Programme) -> Unit = { _, _ -> },
 ) {
     // The menu's entries: Films only when this TV gets films.
     val menu = remember(hasFilms, hasSeries, continueCount > 0) {
@@ -191,6 +197,11 @@ fun HomeScreen(
     var menuPick by remember { mutableIntStateOf(menu.indexOf(if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv)) }
     var held by remember { mutableStateOf(false) } // OK is being held: a favourite, not a play
     var backHeld by remember { mutableStateOf(false) } // Back is being held: full screen, not the groups
+    // OK on a programme that hasn't started: its details, with Remind me and Watch now.
+    var details by remember { mutableStateOf<Pair<Channel, Programme>?>(null) }
+    var detailsPick by remember { mutableIntStateOf(0) }
+    var note by remember { mutableStateOf<Pair<Channel, Programme>?>(null) } // "Reminder set", for a few seconds
+    LaunchedEffect(note) { if (note != null) { delay(3_500); note = null } }
 
     // The channel in the preview: the one last watched until OK picks another. Moving through the guide leaves it.
     var previewId by remember { mutableStateOf(playingId ?: startChannel ?: shown.firstOrNull()?.id) }
@@ -279,6 +290,26 @@ fun HomeScreen(
             .background(Palette.bg)
             .focusRequester(focus)
             .onPreviewKeyEvent { e ->
+                // The details card has every key while it's open. Back and OK act when let go.
+                details?.let { (ch, p) ->
+                    val down = e.type == KeyEventType.KeyDown
+                    when (e.key) {
+                        Key.DirectionLeft -> if (down) detailsPick = 0
+                        Key.DirectionRight -> if (down) detailsPick = 1
+                        Key.Back -> if (!down) details = null
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (!down && e.nativeKeyEvent.repeatCount == 0) {
+                            details = null
+                            if (detailsPick == 0) {
+                                if (!hasReminder(ch, p)) note = ch to p
+                                onToggleReminder(ch, p)
+                            } else {
+                                onPlay(ch, shown, group)
+                            }
+                        }
+                        else -> {}
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 if (panel == Panel.None && numbers.onKey(e)) return@onPreviewKeyEvent true
                 // Held Back in the guide: full screen when it's let go. A short press is left to the BackHandler
                 // (the first key-down must reach the activity, or it never treats the key-up as Back).
@@ -292,8 +323,10 @@ fun HomeScreen(
                     if (e.type == KeyEventType.KeyDown) {
                         if (e.nativeKeyEvent.repeatCount > 0 && !held) { held = true; channel?.let(onToggleFavourite) }
                     } else if (e.type == KeyEventType.KeyUp) {
+                        val later = selected?.takeIf { p -> p.startMs > now }
                         if (!held) channel?.let {
-                            if (it.id == previewId) onPlay(it, shown, group)
+                            if (later != null) { details = it to later; detailsPick = 0 }
+                            else if (it.id == previewId) onPlay(it, shown, group)
                             else { previewId = it.id; previewGroup = group; onPreview(it) }
                         }
                         held = false
@@ -340,11 +373,11 @@ fun HomeScreen(
         // and preview stay live beside the groups, so moving through them shows each group's channels.
         val shift by animateDpAsState(if (panel != Panel.None) RAIL + GROUPS else 0.dp, tween(180), label = "shift")
         Column(Modifier.fillMaxSize().offset(x = shift).padding(start = 8.dp)) {
-            Top(channel, previewChannel, selected, rowProgs, now, timeFormat, player, previewUrl)
+            Top(channel, previewChannel, selected, rowProgs, now, timeFormat, player, previewUrl, hasReminder)
             GuideGrid(
                 groupName = groups.firstOrNull { it.id == group }?.name.orEmpty(),
                 channels = shown, programmes = programmes, onWant = onWant, list = list,
-                row = row, at = atNow, now = now, window = window, isFav = isFav, playingId = previewId,
+                row = row, at = atNow, now = now, window = window, isFav = isFav, playingId = previewId, hasReminder = hasReminder,
                 timeFormat = timeFormat, active = panel == Panel.None,
                 empty = if (group == FAVOURITES) "No favorites yet. Hold OK on a channel to add it." else "No channels in this group.",
             )
@@ -361,6 +394,8 @@ fun HomeScreen(
         if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
         if (menuOpen || menuWidth > RAIL) MenuCard(menu, menuPick, active, menuWidth, updateAvailable, continueCount)
         NumberBox(numbers, Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 28.dp))
+        note?.let { (ch, p) -> ReminderNote(p.title, ch.name, p.startMs, timeFormat, Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 22.dp)) }
+        details?.let { (ch, p) -> ProgramDetails(ch, p, now, hasReminder(ch, p), detailsPick, timeFormat) }
     }
 }
 
@@ -381,6 +416,7 @@ private fun Top(
     timeFormat: java.text.DateFormat,
     player: ExoPlayer?,
     previewUrl: ((Channel) -> String)?,
+    hasReminder: (Channel, Programme) -> Boolean,
 ) {
     Row(Modifier.fillMaxWidth().height(194.dp).padding(start = 20.dp, top = 18.dp, end = 28.dp, bottom = 14.dp)) {
         val shape = RoundedCornerShape(3.dp)
@@ -419,6 +455,7 @@ private fun Top(
                         Text("${((selected.endMs - now) / 60_000).coerceAtLeast(1)} min left", fontSize = 14.sp, color = Palette.muted)
                     } else {
                         Text("Starts in ${minutes(selected.startMs - now)}", fontSize = 14.sp, color = Palette.muted)
+                        if (channel != null && hasReminder(channel, selected)) Text("  ·  Reminder set", fontSize = 14.sp, color = Palette.amber)
                     }
                 }
             } else {
@@ -465,6 +502,7 @@ private fun GuideGrid(
     window: Long,
     isFav: (Channel) -> Boolean,
     playingId: Int?,
+    hasReminder: (Channel, Programme) -> Boolean,
     timeFormat: java.text.DateFormat,
     active: Boolean,
     empty: String,
@@ -497,7 +535,7 @@ private fun GuideGrid(
             LazyColumn(Modifier.height(ROW * PAGE), state = list, userScrollEnabled = false) {
                 itemsIndexed(channels, key = { _, c -> c.id }) { i, ch ->
                     LaunchedEffect(ch.id) { onWant(ch) }
-                    GuideRow(ch, programmes(ch), i == row, at, now, window, gridWidth, x, isFav(ch), ch.id == playingId, active)
+                    GuideRow(ch, programmes(ch), i == row, at, now, window, gridWidth, x, isFav(ch), ch.id == playingId, active) { p -> hasReminder(ch, p) }
                 }
             }
         }
@@ -517,6 +555,7 @@ private fun GuideRow(
     favourite: Boolean,
     playing: Boolean,
     active: Boolean,
+    reminded: (Programme) -> Boolean,
 ) {
     Column {
         Row(Modifier.height(ROW - 1.dp)) {
@@ -571,8 +610,9 @@ private fun GuideRow(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         val cont = if (p.startMs < window && !gap) "‹ " else ""
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            cont + p.title, fontSize = 15.sp,
+                            cont + p.title, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false),
                             color = when {
                                 focused -> if (gap) Palette.onHighlightMuted else Palette.onHighlight
                                 gap || p.endMs <= now -> Palette.dim
@@ -580,6 +620,12 @@ private fun GuideRow(
                             },
                             fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
+                        // A reminder is set: an amber bell after the title.
+                        if (!gap && reminded(p)) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = "Reminder set", tint = if (focused) Palette.onHighlight else Palette.amber, modifier = Modifier.size(15.dp))
+                        }
+                        }
                     }
                 }
             }
