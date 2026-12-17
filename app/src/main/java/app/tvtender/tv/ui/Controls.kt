@@ -21,6 +21,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,6 +38,24 @@ import coil.compose.AsyncImage
 
 /** Text colour on a row or button: dark on the highlight, otherwise [normal]. */
 fun onFocus(focused: Boolean, normal: Color = Palette.text) = if (focused) Palette.onHighlight else normal
+
+/**
+ * For a panel that opens on an OK key-down: its rows act on the key-up, so letting go of the press that
+ * opened it would pick a row straight away. Lets an OK key-up through only after an OK key-down inside.
+ */
+@Composable
+fun Modifier.ignoreOpeningOk(): Modifier {
+    var down by remember { mutableStateOf(false) }
+    return onPreviewKeyEvent {
+        val ok = it.key == Key.DirectionCenter || it.key == Key.Enter || it.key == Key.NumPadEnter
+        when {
+            !ok -> false
+            it.type == KeyEventType.KeyDown -> { down = true; false }
+            it.type == KeyEventType.KeyUp && !down -> true
+            else -> false
+        }
+    }
+}
 
 /** A focusable row (a list item, a menu entry): pale when focused, OK runs [onClick]. */
 @Composable

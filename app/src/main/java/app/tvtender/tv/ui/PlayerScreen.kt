@@ -358,6 +358,7 @@ private fun OptionsOverlay(
         val shape = RoundedCornerShape(6.dp)
         Column(
             Modifier
+                .ignoreOpeningOk()
                 .padding(start = 32.dp, bottom = 32.dp)
                 .width(320.dp)
                 .clip(shape)
@@ -395,6 +396,7 @@ internal fun TrackOverlay(title: String, choices: List<TrackChoice>, onPick: (Tr
         val shape = RoundedCornerShape(6.dp)
         Column(
             Modifier
+                .ignoreOpeningOk()
                 .padding(start = 32.dp, bottom = 32.dp)
                 .width(320.dp)
                 .clip(shape)
