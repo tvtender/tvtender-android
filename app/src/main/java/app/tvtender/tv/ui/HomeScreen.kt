@@ -114,7 +114,9 @@ private val ELAPSED_ON_HIGHLIGHT = Color(0xFFC4D1DE)
  * The app's home: the TV guide for one channel group, with the selected channel playing muted top left.
  *
  * Keys (all handled here, not by Android's focus search, so they always do the same thing):
- * - Guide: Up/Down channel, Right/Left programme, channel or page keys a page, OK watch, hold OK favourite.
+ * - Guide: Up/Down channel, Right/Left programme, channel or page keys a page, hold OK favourite.
+ *   The preview stays on its channel while you move (like TiviMate): OK on another channel shows that one in
+ *   the preview, OK on the previewed channel (or holding Back) watches it full screen.
  *   Back, or Left on the programme on now, opens the groups.
  * - Groups: Up/Down pick (the guide follows), OK or Right shows it. Back or Left opens the menu.
  * - Menu: Up/Down, OK. Right goes back to the groups. Back leaves the app.
@@ -133,6 +135,8 @@ fun HomeScreen(
     player: ExoPlayer? = null,
     previewUrl: ((Channel) -> String)? = null,
     onPlay: (channel: Channel, list: List<Channel>, category: String) -> Unit = { _, _, _ -> },
+    /** OK on a channel showed it in the preview: it's the channel being watched now. */
+    onPreview: (Channel) -> Unit = {},
     onToggleFavourite: (Channel) -> Unit = {},
     onSettings: () -> Unit = {},
     /** Search, from the menu. Gets the group and channel selected now, to come back to. */
@@ -186,6 +190,17 @@ fun HomeScreen(
     var groupPick by remember { mutableIntStateOf(groups.indexOfFirst { it.id == group }.coerceAtLeast(0)) }
     var menuPick by remember { mutableIntStateOf(menu.indexOf(if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv)) }
     var held by remember { mutableStateOf(false) } // OK is being held: a favourite, not a play
+    var backHeld by remember { mutableStateOf(false) } // Back is being held: full screen, not the groups
+
+    // The channel in the preview: the one last watched until OK picks another. Moving through the guide leaves it.
+    var previewId by remember { mutableStateOf(playingId ?: startChannel ?: shown.firstOrNull()?.id) }
+    var previewGroup by remember { mutableStateOf(group) }
+    val previewChannel = channels.firstOrNull { it.id == previewId }
+    fun fullScreen() {
+        val ch = previewChannel ?: return
+        val g = if (inGroup(previewGroup, ch)) previewGroup else ALL
+        onPlay(ch, app.tvtender.tv.data.GuideLook.sorted(channels.filter { inGroup(g, it) }), g)
+    }
 
     val channel = shown.getOrNull(row)
     val rowProgs = channel?.let(programmes).orEmpty()
@@ -265,13 +280,22 @@ fun HomeScreen(
             .focusRequester(focus)
             .onPreviewKeyEvent { e ->
                 if (panel == Panel.None && numbers.onKey(e)) return@onPreviewKeyEvent true
+                // Held Back in the guide: full screen when it's let go. A short press is left to the BackHandler
+                // (the first key-down must reach the activity, or it never treats the key-up as Back).
+                if (e.key == Key.Back && panel == Panel.None) {
+                    if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount > 0) { backHeld = true; return@onPreviewKeyEvent true }
+                    if (e.type == KeyEventType.KeyUp && backHeld) { backHeld = false; fullScreen(); return@onPreviewKeyEvent true }
+                }
                 val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                 // OK: a short press acts when it's let go; held, it adds or removes a favourite (guide only).
                 if (ok && panel == Panel.None) {
                     if (e.type == KeyEventType.KeyDown) {
                         if (e.nativeKeyEvent.repeatCount > 0 && !held) { held = true; channel?.let(onToggleFavourite) }
                     } else if (e.type == KeyEventType.KeyUp) {
-                        if (!held) channel?.let { onPlay(it, shown, group) }
+                        if (!held) channel?.let {
+                            if (it.id == previewId) onPlay(it, shown, group)
+                            else { previewId = it.id; previewGroup = group; onPreview(it) }
+                        }
                         held = false
                     }
                     return@onPreviewKeyEvent true
@@ -316,11 +340,11 @@ fun HomeScreen(
         // and preview stay live beside the groups, so moving through them shows each group's channels.
         val shift by animateDpAsState(if (panel != Panel.None) RAIL + GROUPS else 0.dp, tween(180), label = "shift")
         Column(Modifier.fillMaxSize().offset(x = shift).padding(start = 8.dp)) {
-            Top(channel, selected, rowProgs, now, timeFormat, player, previewUrl, playingId)
+            Top(channel, previewChannel, selected, rowProgs, now, timeFormat, player, previewUrl)
             GuideGrid(
                 groupName = groups.firstOrNull { it.id == group }?.name.orEmpty(),
                 channels = shown, programmes = programmes, onWant = onWant, list = list,
-                row = row, at = atNow, now = now, window = window, isFav = isFav, playingId = playingId,
+                row = row, at = atNow, now = now, window = window, isFav = isFav, playingId = previewId,
                 timeFormat = timeFormat, active = panel == Panel.None,
                 empty = if (group == FAVOURITES) "No favorites yet. Hold OK on a channel to add it." else "No channels in this group.",
             )
@@ -350,18 +374,19 @@ private suspend fun keepRowVisible(list: LazyListState, row: Int) {
 @Composable
 private fun Top(
     channel: Channel?,
+    preview: Channel?,
     selected: Programme?,
     rowProgs: List<Programme>,
     now: Long,
     timeFormat: java.text.DateFormat,
     player: ExoPlayer?,
     previewUrl: ((Channel) -> String)?,
-    playingId: Int?,
 ) {
     Row(Modifier.fillMaxWidth().height(194.dp).padding(start = 20.dp, top = 18.dp, end = 28.dp, bottom = 14.dp)) {
         val shape = RoundedCornerShape(3.dp)
         Box(Modifier.size(width = 288.dp, height = 162.dp).clip(shape).background(Color.Black).border(1.dp, Palette.border, shape)) {
-            if (player != null && previewUrl != null) ChannelPreview(player, channel?.let(previewUrl), Modifier.fillMaxSize())
+            // Only OK changes the channel here, so no pause before it starts.
+            if (player != null && previewUrl != null) ChannelPreview(player, preview?.let(previewUrl), Modifier.fillMaxSize(), settleMs = 0)
         }
         Spacer(Modifier.width(24.dp))
         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -373,7 +398,7 @@ private fun Top(
                         Text("${channel.number}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(channel.name, fontSize = 15.sp, color = if (channel.id == playingId) Palette.accent else Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(channel.name, fontSize = 15.sp, color = if (channel.id == preview?.id) Palette.accent else Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.height(6.dp))

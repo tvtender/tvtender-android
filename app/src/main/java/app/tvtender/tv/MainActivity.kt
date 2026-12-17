@@ -415,6 +415,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                 player = player,
                 previewUrl = x::streamUrl,
                 onPlay = { ch, list, category -> screen = Screen.Playing(s.lineup, list, ch, category) },
+                onPreview = { prefs?.lastChannel = it.id },
                 onToggleFavourite = toggleFavourite,
                 onSettings = { screen = Screen.Settings(s.lineup) },
                 onSearch = { cat, ch -> screen = Screen.Search(s.lineup, cat, ch) },
