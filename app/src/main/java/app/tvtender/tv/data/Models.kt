@@ -14,7 +14,19 @@ data class Programme(
     val startMs: Long = 0,
     val endMs: Long = 0,
     val description: String = "",
+    /** The episode's own title (or a game's matchup), when the guide has one. */
+    val subTitle: String = "",
+    /** Genres from the guide, e.g. Sports, Hockey. */
+    val categories: List<String> = emptyList(),
+    /** [NEW], [RERUN], [LIVE] as the guide marks them. */
+    val flags: Int = 0,
 ) {
+    companion object {
+        const val RERUN = 1
+        const val NEW = 2
+        const val LIVE = 4
+    }
+
     fun progressAt(nowMs: Long): Float =
         if (endMs > startMs) ((nowMs - startMs).toFloat() / (endMs - startMs)).coerceIn(0f, 1f) else progress
 }

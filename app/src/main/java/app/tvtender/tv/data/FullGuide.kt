@@ -111,16 +111,24 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
                 } else {
                     var title = ""
                     var desc = ""
+                    var sub = ""
+                    val cats = ArrayList<String>()
+                    var flags = 0
                     val depth = p.depth
                     while (!(p.next() == XmlPullParser.END_TAG && p.depth == depth)) {
                         if (p.eventType != XmlPullParser.START_TAG) continue
                         when (p.name) {
                             "title" -> if (title.isEmpty()) title = p.nextText().trim() else skip(p)
                             "desc" -> if (desc.isEmpty()) desc = p.nextText().trim() else skip(p)
+                            "sub-title" -> if (sub.isEmpty()) sub = p.nextText().trim() else skip(p)
+                            "category" -> p.nextText().trim().let { c -> if (c.isNotEmpty() && cats.size < 4 && c !in cats) cats.add(c) }
+                            "previously-shown" -> { flags = flags or Programme.RERUN; skip(p) }
+                            "new", "premiere" -> { flags = flags or Programme.NEW; skip(p) }
+                            "live" -> { flags = flags or Programme.LIVE; skip(p) }
                             else -> skip(p)
                         }
                     }
-                    out.getOrPut(channel) { ArrayList() }.add(StoredProgramme(title, desc, start, stop))
+                    out.getOrPut(channel) { ArrayList() }.add(StoredProgramme(title, desc, start, stop, sub, cats, flags))
                 }
             }
             event = p.next()
@@ -143,7 +151,7 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
     private fun read(): StoredGuide? = if (file.exists()) json.decodeFromString<StoredGuide>(file.readText()) else null
 
     private fun StoredGuide.toProgrammes(): Map<String, List<Programme>> = channels.mapValues { (_, list) ->
-        list.map { Programme(it.t, timeFormat.format(Date(it.s)), timeFormat.format(Date(it.e)), 0f, it.s, it.e, it.d) }
+        list.map { Programme(it.t, timeFormat.format(Date(it.s)), timeFormat.format(Date(it.e)), 0f, it.s, it.e, it.d, it.u, it.c, it.f) }
     }
 
     companion object {
@@ -167,4 +175,8 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
 private data class StoredGuide(val savedAt: Long, val channels: Map<String, List<StoredProgramme>>)
 
 @Serializable
-private data class StoredProgramme(val t: String, val d: String, val s: Long, val e: Long)
+private data class StoredProgramme(
+    val t: String, val d: String, val s: Long, val e: Long,
+    /** Episode title, genres, new/rerun/live flags (missing in guides saved by older versions). */
+    val u: String = "", val c: List<String> = emptyList(), val f: Int = 0,
+)

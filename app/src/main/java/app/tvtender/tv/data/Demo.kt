@@ -42,6 +42,14 @@ object DemoGuide {
         10 to listOf("Morning Cartoons" to 240, "Adventure Hour" to 60, "Cartoon Classics" to 120),
     )
 
+    // Episode titles, genres and new/live/rerun marks on a few programmes, for the details card.
+    private val extras = mapOf(
+        "Sports Tonight" to Triple("Lakers at Celtics", listOf("Sports", "Basketball"), Programme.NEW or Programme.LIVE),
+        "The People's Court" to Triple("Neighbor Dispute", listOf("Series", "Reality"), Programme.RERUN),
+        "Night Train" to Triple("", listOf("Movie", "Thriller"), Programme.RERUN),
+        "Inside Politics" to Triple("", listOf("News"), Programme.NEW),
+    )
+
     /** Starts two hours ago, lined up so programmes are on at now (like the list's demo). */
     fun programmes(channel: Channel): List<Programme> {
         val list = shows[channel.id] ?: return emptyList()
@@ -51,7 +59,8 @@ object DemoGuide {
         return list.map { (title, minutes) ->
             val start = t
             t += minutes * 60_000L
-            Programme(title, fmt.format(java.util.Date(start)), fmt.format(java.util.Date(t)), 0f, start, t, "A made-up description of $title, a few sentences about what happens in this episode.")
+            val (sub, cats, flags) = extras[title] ?: Triple("", emptyList(), 0)
+            Programme(title, fmt.format(java.util.Date(start)), fmt.format(java.util.Date(t)), 0f, start, t, "A made-up description of $title, a few sentences about what happens in this episode.", sub, cats, flags)
         }
     }
 }

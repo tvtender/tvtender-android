@@ -78,20 +78,58 @@ fun ProgramDetails(ch: Channel, p: Programme, now: Long, reminded: Boolean, pick
         val shape = RoundedCornerShape(6.dp)
         Column(Modifier.width(560.dp).clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape).padding(start = 32.dp, end = 32.dp, top = 28.dp, bottom = 24.dp)) {
             ChannelLine(ch, 15)
-            Spacer(Modifier.height(14.dp))
+            // New / Live / Rerun, only when the guide says so.
+            val tags = buildList {
+                if (p.flags and Programme.NEW != 0) add(Tag.New)
+                if (p.flags and Programme.LIVE != 0) add(Tag.Live)
+                if (p.flags and Programme.RERUN != 0 && p.flags and Programme.NEW == 0) add(Tag.Rerun)
+            }
+            if (tags.isNotEmpty()) {
+                Spacer(Modifier.height(15.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { tags.forEach { TagChip(it) } }
+                Spacer(Modifier.height(9.dp))
+            } else {
+                Spacer(Modifier.height(14.dp))
+            }
             Text(p.title, fontSize = 28.sp, color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 32.sp)
-            Spacer(Modifier.height(8.dp))
-            val day = if (android.text.format.DateUtils.isToday(p.startMs)) "Today" else android.text.format.DateFormat.format("EEE, MMM d", Date(p.startMs)).toString()
+            if (p.subTitle.isNotBlank() && p.subTitle != p.title) {
+                Spacer(Modifier.height(5.dp))
+                Text(p.subTitle, fontSize = 18.sp, color = SUBTITLE, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(9.dp))
             Text(
                 buildAnnotatedString {
-                    append("$day · ${timeFormat.format(Date(p.startMs))} – ${timeFormat.format(Date(p.endMs))} · starts in ${minutesText(p.startMs - now)}")
-                    if (reminded) withStyle(SpanStyle(color = Palette.amber)) { append(" · reminder set") }
+                    val parts = listOf(
+                        dayText(p.startMs),
+                        "${timeFormat.format(Date(p.startMs))} – ${timeFormat.format(Date(p.endMs))}",
+                        lengthText(p.endMs - p.startMs),
+                    ) + listOfNotNull(if (p.startMs > now) "starts in ${minutesText(p.startMs - now)}" else null)
+                    parts.forEachIndexed { i, part ->
+                        if (i > 0) withStyle(SpanStyle(color = SEPARATOR)) { append("  ·  ") }
+                        append(part)
+                    }
+                    if (reminded) {
+                        withStyle(SpanStyle(color = SEPARATOR)) { append("  ·  ") }
+                        withStyle(SpanStyle(color = Palette.amber)) { append("reminder set") }
+                    }
                 },
                 fontSize = 15.sp, color = Palette.muted,
             )
+            if (p.categories.isNotEmpty()) {
+                Spacer(Modifier.height(13.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    p.categories.take(4).forEach { g ->
+                        Text(
+                            g, fontSize = 13.sp, color = SUBTITLE, maxLines = 1,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.panel2).border(1.dp, Palette.border, RoundedCornerShape(50))
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
             if (p.description.isNotBlank()) {
                 Spacer(Modifier.height(14.dp))
-                Text(p.description, fontSize = 15.sp, lineHeight = 22.sp, color = Palette.muted, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                Text(p.description, fontSize = 15.sp, lineHeight = 22.sp, color = Palette.muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(26.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -103,6 +141,45 @@ fun ProgramDetails(ch: Channel, p: Programme, now: Long, reminded: Boolean, pick
             Text("Back to close", fontSize = 12.sp, color = Palette.dim)
         }
     }
+}
+
+private val SUBTITLE = Color(0xFFC9D1DA)
+private val SEPARATOR = Color(0xFF3A434D)
+private val LIVE_RED = Color(0xFFFF7A7E)
+
+private enum class Tag(val label: String) { New("NEW"), Live("LIVE"), Rerun("RERUN") }
+
+@Composable
+private fun TagChip(t: Tag) {
+    val shape = RoundedCornerShape(3.dp)
+    val base = Modifier.clip(shape)
+    val m = when (t) {
+        Tag.New -> base.background(Palette.accent.copy(alpha = 0.16f))
+        Tag.Live -> base.background(Color(0x2EE5484D))
+        Tag.Rerun -> base.border(1.dp, Color(0xFF2C343D), shape)
+    }
+    Row(m.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (t == Tag.Live) {
+            Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(Color(0xFFFF5A5F)))
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            t.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp,
+            color = when (t) { Tag.New -> Palette.accent; Tag.Live -> LIVE_RED; Tag.Rerun -> Palette.muted },
+        )
+    }
+}
+
+private fun dayText(ms: Long): String = when {
+    android.text.format.DateUtils.isToday(ms) -> "Today"
+    android.text.format.DateUtils.isToday(ms - 24 * 60 * 60_000L) -> "Tomorrow"
+    else -> android.text.format.DateFormat.format("EEE, MMM d", Date(ms)).toString()
+}
+
+/** A programme's length: "30 min", "1 h 2 min", "2 h". */
+private fun lengthText(ms: Long): String {
+    val m = ((ms + 30_000) / 60_000).coerceAtLeast(1)
+    return when { m < 60 -> "$m min"; m % 60 == 0L -> "${m / 60} h"; else -> "${m / 60} h ${m % 60} min" }
 }
 
 /** "Reminder set for 3:00 PM", bottom right for a few seconds. */
