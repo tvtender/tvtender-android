@@ -48,6 +48,8 @@ object DemoGuide {
         "The People's Court" to Triple("Neighbor Dispute", listOf("Series", "Reality"), Programme.RERUN),
         "Night Train" to Triple("", listOf("Movie", "Thriller"), Programme.RERUN),
         "Inside Politics" to Triple("", listOf("News"), Programme.NEW),
+        "Let's Make a Deal" to Triple("Big Deal of the Day", listOf("Game show"), Programme.NEW),
+        "The Price Is Right" to Triple("Showcase Showdown", listOf("Game show"), Programme.RERUN),
     )
 
     /** Starts two hours ago, lined up so programmes are on at now (like the list's demo). */

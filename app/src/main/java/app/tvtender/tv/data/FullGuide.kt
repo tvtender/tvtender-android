@@ -60,7 +60,8 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
         job = scope.launch {
             val saved = withContext(Dispatchers.IO) { runCatching { read() }.getOrNull() }
             if (saved != null) byGuideId = saved.toProgrammes()
-            var age = saved?.let { System.currentTimeMillis() - it.savedAt } ?: Long.MAX_VALUE
+            // A guide saved by an older version lacks what this one reads (episode lines, genres): download now.
+            var age = saved?.takeIf { it.v >= FORMAT }?.let { System.currentTimeMillis() - it.savedAt } ?: Long.MAX_VALUE
             while (isActive) {
                 if (age >= REFRESH_MS) {
                     val ok = runCatching { download(guideIds) }.isSuccess
@@ -133,7 +134,7 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
             }
             event = p.next()
         }
-        return StoredGuide(now, out.mapValues { (_, v) -> v.sortedBy { it.s } })
+        return StoredGuide(now, out.mapValues { (_, v) -> v.sortedBy { it.s } }, FORMAT)
     }
 
     /** Skips the element the parser is on, children included. */
@@ -155,6 +156,8 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
     }
 
     companion object {
+        /** What the saved guide holds; raise it when parse() reads more. 2: episode lines, genres, flags. */
+        private const val FORMAT = 2
         private const val REFRESH_MS = 4 * 60 * 60_000L
         private const val RETRY_MS = 15 * 60_000L
         private const val KEEP_BEHIND_MS = 3 * 60 * 60_000L
@@ -172,7 +175,7 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
 }
 
 @Serializable
-private data class StoredGuide(val savedAt: Long, val channels: Map<String, List<StoredProgramme>>)
+private data class StoredGuide(val savedAt: Long, val channels: Map<String, List<StoredProgramme>>, val v: Int = 1)
 
 @Serializable
 private data class StoredProgramme(

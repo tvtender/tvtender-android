@@ -438,10 +438,17 @@ private fun Top(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text(
-                selected?.title ?: channel?.name.orEmpty(),
-                fontSize = 24.sp, fontWeight = FontWeight.Normal, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            // The title with its New / Live / Rerun tags, then the episode line when the guide has one.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    selected?.title ?: channel?.name.orEmpty(),
+                    fontSize = 24.sp, fontWeight = FontWeight.Normal, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (selected != null) ProgramTags(selected.flags, Modifier.padding(start = 12.dp))
+            }
+            val episode = selected?.subTitle?.takeIf { it.isNotBlank() && it != selected.title }
+            if (episode != null) Text(episode, fontSize = 16.sp, color = SUBTITLE, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
             if (selected != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -462,7 +469,7 @@ private fun Top(
                 Text(when { channel == null -> ""; rowProgs.isEmpty() -> "No guide for this channel"; else -> "No guide for this time" }, fontSize = 14.sp, color = Palette.muted)
             }
             Spacer(Modifier.height(6.dp))
-            Text(selected?.description.orEmpty(), fontSize = 14.sp, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
+            Text(selected?.description.orEmpty(), fontSize = 14.sp, color = Palette.muted, maxLines = if (episode != null) 1 else 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
             Spacer(Modifier.weight(1f))
             val next = rowProgs.firstOrNull { it.startMs >= (selected?.endMs ?: Long.MAX_VALUE) }
             if (next != null) {

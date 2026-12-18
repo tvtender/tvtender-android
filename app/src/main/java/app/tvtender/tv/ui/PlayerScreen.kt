@@ -260,7 +260,15 @@ private fun Banner(channel: Channel, guide: NowNext?, error: String?, modifier: 
                     Text(channel.name, fontSize = 16.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 val p = guide?.now
-                Text(p?.title ?: channel.name, fontSize = 26.sp, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(p?.title ?: channel.name, fontSize = 26.sp, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (p != null) ProgramTags(p.flags, Modifier.padding(start = 12.dp))
+                }
+                // The episode line (or a game's matchup) when the guide has one.
+                p?.subTitle?.takeIf { it.isNotBlank() && it != p.title }?.let {
+                    Text(it, fontSize = 16.sp, color = SUBTITLE, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(6.dp))
+                }
                 if (p != null) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${p.start} – ${p.end}", fontSize = 14.sp, color = Palette.muted)
                     Spacer(Modifier.width(12.dp))

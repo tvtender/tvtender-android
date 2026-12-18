@@ -79,14 +79,9 @@ fun ProgramDetails(ch: Channel, p: Programme, now: Long, reminded: Boolean, pick
         Column(Modifier.width(560.dp).clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape).padding(start = 32.dp, end = 32.dp, top = 28.dp, bottom = 24.dp)) {
             ChannelLine(ch, 15)
             // New / Live / Rerun, only when the guide says so.
-            val tags = buildList {
-                if (p.flags and Programme.NEW != 0) add(Tag.New)
-                if (p.flags and Programme.LIVE != 0) add(Tag.Live)
-                if (p.flags and Programme.RERUN != 0 && p.flags and Programme.NEW == 0) add(Tag.Rerun)
-            }
-            if (tags.isNotEmpty()) {
+            if (programTags(p.flags).isNotEmpty()) {
                 Spacer(Modifier.height(15.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { tags.forEach { TagChip(it) } }
+                ProgramTags(p.flags)
                 Spacer(Modifier.height(9.dp))
             } else {
                 Spacer(Modifier.height(14.dp))
@@ -143,11 +138,27 @@ fun ProgramDetails(ch: Channel, p: Programme, now: Long, reminded: Boolean, pick
     }
 }
 
-private val SUBTITLE = Color(0xFFC9D1DA)
+/** Episode lines: a step lighter than muted text. */
+internal val SUBTITLE = Color(0xFFC9D1DA)
 private val SEPARATOR = Color(0xFF3A434D)
 private val LIVE_RED = Color(0xFFFF7A7E)
 
-private enum class Tag(val label: String) { New("NEW"), Live("LIVE"), Rerun("RERUN") }
+enum class Tag(val label: String) { New("NEW"), Live("LIVE"), Rerun("RERUN") }
+
+/** The tags a programme's flags call for: New, Live, and Rerun (unless it's also new). */
+internal fun programTags(flags: Int): List<Tag> = buildList {
+    if (flags and Programme.NEW != 0) add(Tag.New)
+    if (flags and Programme.LIVE != 0) add(Tag.Live)
+    if (flags and Programme.RERUN != 0 && flags and Programme.NEW == 0) add(Tag.Rerun)
+}
+
+/** NEW / LIVE / RERUN chips in a row; nothing when the guide marks none. [only] limits which show. */
+@Composable
+fun ProgramTags(flags: Int, modifier: Modifier = Modifier, only: Set<Tag>? = null) {
+    val tags = programTags(flags).filter { only == null || it in only }
+    if (tags.isEmpty()) return
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { tags.forEach { TagChip(it) } }
+}
 
 @Composable
 private fun TagChip(t: Tag) {
@@ -204,7 +215,7 @@ fun ReminderNote(title: String, channelName: String, startMs: Long, timeFormat: 
  * It only asks; nothing changes until OK.
  */
 @Composable
-fun ReminderPopup(ch: Channel, title: String, startMs: Long, now: Long, stayLabel: String, pick: Int, modifier: Modifier) {
+fun ReminderPopup(ch: Channel, title: String, subTitle: String, flags: Int, startMs: Long, now: Long, stayLabel: String, pick: Int, modifier: Modifier) {
     val shape = RoundedCornerShape(6.dp)
     Column(
         modifier.width(380.dp).shadow(16.dp, shape).clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape)
@@ -222,8 +233,15 @@ fun ReminderPopup(ch: Channel, title: String, startMs: Long, now: Long, stayLabe
         }
         Spacer(Modifier.height(9.dp))
         Text(title, fontSize = 21.sp, color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 25.sp)
-        Spacer(Modifier.height(7.dp))
-        ChannelLine(ch, 14)
+        if (subTitle.isNotBlank() && subTitle != title) {
+            Spacer(Modifier.height(3.dp))
+            Text(subTitle, fontSize = 15.sp, color = SUBTITLE, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f, fill = false)) { ChannelLine(ch, 14) }
+            ProgramTags(flags, Modifier.padding(start = 12.dp), only = setOf(Tag.Live))
+        }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CardButton("Watch now", null, pick == 0, small = true)

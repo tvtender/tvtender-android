@@ -7,7 +7,11 @@ import kotlinx.serialization.encodeToString
 
 /** A programme to be reminded of: the app asks to switch to [channelId] a minute before [startMs]. */
 @Serializable
-data class Reminder(val channelId: Int, val title: String, val startMs: Long, val endMs: Long)
+data class Reminder(
+    val channelId: Int, val title: String, val startMs: Long, val endMs: Long,
+    /** The programme's episode line and New/Live/Rerun flags, for the pop-up. */
+    val subTitle: String = "", val flags: Int = 0,
+)
 
 /**
  * Programme reminders, kept on this TV for its login. They only ask while the app is open: a reminder

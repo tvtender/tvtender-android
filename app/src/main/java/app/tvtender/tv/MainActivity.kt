@@ -485,7 +485,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                     val r = reminders
                     if (r != null) {
                         if (r.has(ch.id, p.startMs)) r.remove(ch.id, p.startMs)
-                        else r.add(app.tvtender.tv.data.Reminder(ch.id, p.title, p.startMs, p.endMs))
+                        else r.add(app.tvtender.tv.data.Reminder(ch.id, p.title, p.startMs, p.endMs, p.subTitle, p.flags))
                     }
                 },
                 updateAvailable = update != null,
@@ -657,7 +657,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             val watching = (screen as? Screen.Playing)?.let { lineup.channels.firstOrNull { c -> c.id == prefs?.lastChannel } }
             val stay = watching?.name?.let { n -> "Stay on " + if (n.length > 22) n.take(21) + "…" else n } ?: "Not now"
             app.tvtender.tv.ui.ReminderPopup(
-                ch, d.title, d.startMs, System.currentTimeMillis(), stay, duePick,
+                ch, d.title, d.subTitle, d.flags, d.startMs, System.currentTimeMillis(), stay, duePick,
                 Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 75.dp),
             )
         }
@@ -733,7 +733,14 @@ private fun DemoPlayer(filesDir: java.io.File, overlay: Overlay, stuck: Boolean 
         channels, channels[2], player,
         // `--es url <stream>` plays that instead, e.g. a public test stream with several audio and subtitle tracks.
         streamUrl = { (context as? android.app.Activity)?.intent?.getStringExtra("url") ?: if (stuck) "http://10.255.255.1/live/${it.id}.ts" else "file://$filesDir/preview.ts?${it.id}" },
-        guide = { app.tvtender.tv.data.NowNext(it.now, it.next, System.currentTimeMillis()) },
+        // The demo guide's now and next (with its episode lines and tags), or the channel's own.
+        guide = { ch ->
+            val t = System.currentTimeMillis()
+            val list = app.tvtender.tv.data.DemoGuide.programmes(ch)
+            val now = list.firstOrNull { it.startMs <= t && it.endMs > t }
+            if (now == null) app.tvtender.tv.data.NowNext(ch.now, ch.next, t)
+            else app.tvtender.tv.data.NowNext(now, list.firstOrNull { it.startMs >= now.endMs }, t)
+        },
         isFavourite = { it.favourite },
         startOverlay = overlay,
     )

@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -181,14 +182,21 @@ fun SearchScreen(
                     LazyColumn(Modifier.fillMaxSize()) {
                         items(f.shows, key = { (ch, p) -> "${ch.id}-${p.startMs}" }) { (ch, p) ->
                             val airing = p.startMs <= now && p.endMs > now
-                            TvRow({ if (airing) onPlay(ch) else onGuide(ch) }, Modifier.fillMaxWidth(), height = 52.dp) { focus ->
+                            val episode = p.subTitle.takeIf { it.isNotBlank() && it != p.title }
+                            TvRow({ if (airing) onPlay(ch) else onGuide(ch) }, Modifier.fillMaxWidth(), height = if (episode != null) 62.dp else 52.dp) { focus ->
                                 Text(
                                     if (airing) "Now" else whenText(p.startMs, now, timeFormat),
                                     fontSize = 14.sp, fontWeight = if (airing) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (focus) Palette.onHighlight else if (airing) Palette.accent else Palette.muted,
                                     modifier = Modifier.width(116.dp), maxLines = 1,
                                 )
-                                Text(p.title, fontSize = 16.sp, color = onFocus(focus), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Column(Modifier.weight(1f)) {
+                                    Text(p.title, fontSize = 16.sp, color = onFocus(focus), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (episode != null) Text(
+                                        matchPicked(episode, query, if (focus) Palette.brand else Palette.accent),
+                                        fontSize = 13.sp, color = if (focus) Palette.onHighlightMuted else SUBTITLE, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Spacer(Modifier.width(14.dp))
                                 Text(ch.name, fontSize = 14.sp, color = onFocus(focus, Palette.dim), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(if (hasTitles) 110.dp else 150.dp))
                             }
@@ -253,6 +261,18 @@ private fun whenText(ms: Long, now: Long, timeFormat: java.text.DateFormat): Str
 /** Lower case without accents, so "cafe" finds "Café". */
 private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
 
+/** [text] with the first place [query] appears in it (ignoring case) in [color]. */
+private fun matchPicked(text: String, query: String, color: Color): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        val at = if (query.isBlank()) -1 else text.indexOf(query, ignoreCase = true)
+        if (at < 0) { append(text); return@buildAnnotatedString }
+        append(text.substring(0, at))
+        pushStyle(androidx.compose.ui.text.SpanStyle(color = color, fontWeight = FontWeight.Medium))
+        append(text.substring(at, at + query.length))
+        pop()
+        append(text.substring(at + query.length))
+    }
+
 private fun search(query: String, channels: List<Channel>, programmes: (Channel) -> List<Programme>, now: Long, index: List<VodHit>): Found {
     val q = plain(query)
     val number = query.toIntOrNull()
@@ -262,7 +282,8 @@ private fun search(query: String, channels: List<Channel>, programmes: (Channel)
     val chans = (channels.filter { it.number == number } + byName).distinctBy { it.id }.take(MAX_RESULTS)
     // Programmes still to come or on now, soonest first. Two letters at least: one matches almost everything.
     val shows = if (q.length < 2) emptyList() else channels.asSequence()
-        .flatMap { ch -> programmes(ch).asSequence().filter { it.endMs > now && plain(it.title).contains(q) }.map { ch to it } }
+        // The episode line too: a game's teams are often only there ("NBA Basketball" / "Lakers at Celtics").
+        .flatMap { ch -> programmes(ch).asSequence().filter { it.endMs > now && (plain(it.title).contains(q) || plain(it.subTitle).contains(q)) }.map { ch to it } }
         .sortedBy { it.second.startMs }
         .take(MAX_RESULTS)
         .toList()
