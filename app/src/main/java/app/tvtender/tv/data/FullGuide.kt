@@ -158,8 +158,8 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
     }
 
     companion object {
-        /** What the saved guide holds; raise it when parse() reads more. 2: episode lines, genres, flags. */
-        private const val FORMAT = 2
+        /** What the saved guide holds; raise it when parse() reads more. 2: episode lines, genres, flags. 3: tidied guide (tidy=1). */
+        private const val FORMAT = 3
         private const val REFRESH_MS = 4 * 60 * 60_000L
         private const val RETRY_MS = 15 * 60_000L
         private const val KEEP_BEHIND_MS = 3 * 60 * 60_000L
