@@ -103,6 +103,8 @@ fun PlayerScreen(
     /** Every channel a number key can reach; [onOtherChannel] plays one that isn't in [channels]. */
     allChannels: List<Channel> = channels,
     onOtherChannel: (Channel) -> Unit = {},
+    /** Back, when the player was opened from somewhere other than the guide (Sports); else Back opens the guide. */
+    onBack: ((Channel) -> Unit)? = null,
 ) {
     var index by remember { mutableIntStateOf(channels.indexOf(start).coerceAtLeast(0)) }
     var previous by remember { mutableIntStateOf(-1) }
@@ -136,7 +138,7 @@ fun PlayerScreen(
             delay(400)
         }
     }
-    BackHandler { onGuide(channel) } // in an overlay, Back closes it instead (onPreviewKeyEvent below)
+    BackHandler { onBack?.invoke(channel) ?: onGuide(channel) } // in an overlay, Back closes it instead (onPreviewKeyEvent below)
 
     fun goTo(i: Int) {
         if (channels.isEmpty()) return

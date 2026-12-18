@@ -83,6 +83,9 @@ private enum class SportsFocus { Cards, Ticker, Tabs, Grid }
  * Keys: arrows move; Down from the cards goes to the ticker, Up from the games to the league tabs.
  * Back closes the channel choice, then All games (when the cards opened it), then the screen.
  */
+/** Where the Sports screen was (view, focus, picks), so coming back from a game lands there again. */
+data class SportsSpot(val all: Boolean, val area: Int, val card: Int, val ticker: Int, val league: String?, val row: Int, val col: Int)
+
 @Composable
 fun SportsScreen(
     load: suspend () -> Sports?,
@@ -92,7 +95,8 @@ fun SportsScreen(
     player: ExoPlayer? = null,
     previewUrl: ((Channel) -> String)? = null,
     startAll: Boolean = false,
-    onPlay: (Channel) -> Unit = {},
+    spot: SportsSpot? = null,
+    onPlay: (Channel, SportsSpot) -> Unit = { _, _ -> },
     onBack: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -124,16 +128,16 @@ fun SportsScreen(
     val liveGames = remember(d) { d?.games.orEmpty().filter { it.live }.sortedBy { if (favGame(it)) 0 else 1 } }
     val leagues = remember(d) { LEAGUE_ORDER.filter { l -> d?.games.orEmpty().any { it.league == l } } }
 
-    var view by remember { mutableStateOf(if (startAll) SportsPage.All else SportsPage.Teams) }
-    var area by remember { mutableStateOf(if (startAll) SportsFocus.Grid else SportsFocus.Cards) }
-    var cardPick by remember { mutableIntStateOf(0) }
-    var tickerPick by remember { mutableIntStateOf(0) }
-    var league by remember { mutableStateOf<String?>(null) }
+    var view by remember { mutableStateOf(if (spot?.all ?: startAll) SportsPage.All else SportsPage.Teams) }
+    var area by remember { mutableStateOf(spot?.let { SportsFocus.entries.getOrNull(it.area) } ?: if (startAll) SportsFocus.Grid else SportsFocus.Cards) }
+    var cardPick by remember { mutableIntStateOf(spot?.card ?: 0) }
+    var tickerPick by remember { mutableIntStateOf(spot?.ticker ?: 0) }
+    var league by remember { mutableStateOf(spot?.league) }
     val shownLeague = league?.takeIf { it in leagues }
         ?: leagues.firstOrNull { l -> liveGames.any { it.league == l } } ?: leagues.firstOrNull()
     val rows = remember(d, shownLeague, now / 60_000) { gameRows(d?.games.orEmpty().filter { it.league == shownLeague }, now) }
-    var row by remember { mutableIntStateOf(0) }
-    var col by remember { mutableIntStateOf(0) }
+    var row by remember { mutableIntStateOf(spot?.row ?: 0) }
+    var col by remember { mutableIntStateOf(spot?.col ?: 0) }
     if (row > rows.lastIndex) row = rows.lastIndex.coerceAtLeast(0)
     val focusedGame = rows.getOrNull(row)?.games?.let { it.getOrNull(col) ?: it.lastOrNull() }
     val cardCount = teams.size + 1 // + All games
@@ -146,10 +150,11 @@ fun SportsScreen(
     var pickerPick by remember { mutableIntStateOf(0) }
     var note by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(note) { if (note != null) { delay(3000); note = null } }
+    fun here() = SportsSpot(view == SportsPage.All, area.ordinal, cardPick, tickerPick, shownLeague, row, col)
     fun watch(g: SportsGame) {
         val cs = channelsOf(g)
         when {
-            cs.size == 1 -> onPlay(cs[0])
+            cs.size == 1 -> onPlay(cs[0], here())
             cs.size > 1 -> { picker = g; pickerPick = 0 }
             g.live || g.startMs - now < 30 * 60_000 -> note = "Not on this TV's channels" + if (g.tv.isNotEmpty()) " (on ${g.tv.joinToString(", ")})" else ""
             else -> note = "Starts ${whenText(g.startMs, now, timeFormat)}" + (channelsOf(g).firstOrNull()?.let { " on ${it.number} ${it.name}" } ?: "")
@@ -178,7 +183,7 @@ fun SportsScreen(
                         okDown = false
                         val p = picker
                         when {
-                            p != null -> channelsOf(p).getOrNull(pickerPick)?.let { picker = null; onPlay(it) }
+                            p != null -> channelsOf(p).getOrNull(pickerPick)?.let { picker = null; onPlay(it, here()) }
                             view == SportsPage.Teams && area == SportsFocus.Ticker -> liveGames.getOrNull(tickerPick)?.let(::watch)
                             view == SportsPage.Teams -> {
                                 val t = teams.getOrNull(cardPick)

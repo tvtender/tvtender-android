@@ -158,7 +158,7 @@ private sealed interface Screen {
     /** The guide: the app's home. [panel] opens it with the groups (or menu) showing. */
     data class Home(val lineup: Lineup, val category: String? = null, val channel: Int? = null, val panel: Panel = Panel.None) : Screen
     /** [list] is what Up/Down moves through: the group (or favourites) the channel was picked from. */
-    data class Playing(val lineup: Lineup, val list: List<Channel>, val channel: Channel, val category: String) : Screen
+    data class Playing(val lineup: Lineup, val list: List<Channel>, val channel: Channel, val category: String, val back: Screen? = null) : Screen
     data class Settings(val lineup: Lineup) : Screen
     /** Search from the menu; Back returns to the menu over [category] and [channel]. */
     data class Search(val lineup: Lineup, val category: String, val channel: Int?, val query: String = "") : Screen
@@ -174,7 +174,7 @@ private sealed interface Screen {
     data class Continue(val lineup: Lineup, val key: String? = null) : Screen
     data class EpisodePlaying(val lineup: Lineup, val series: app.tvtender.tv.data.Film, val category: String, val episode: app.tvtender.tv.data.Episode, val startMs: Long) : Screen
     /** Sports, from the menu: the favorite teams' cards, or All games when [all]. */
-    data class Sports(val lineup: Lineup, val all: Boolean = false) : Screen
+    data class Sports(val lineup: Lineup, val all: Boolean = false, val spot: app.tvtender.tv.ui.SportsSpot? = null) : Screen
 }
 
 @Composable
@@ -620,7 +620,8 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                 player = player,
                 previewUrl = x::streamUrl,
                 startAll = s.all,
-                onPlay = { ch -> screen = playOwnGroup(s.lineup, ch) },
+                spot = s.spot,
+                onPlay = { ch, spot -> screen = (playOwnGroup(s.lineup, ch) as Screen.Playing).copy(back = s.copy(spot = spot)) },
                 onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
             )
         }
@@ -678,7 +679,8 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                 onChannels = { ch -> screen = Screen.Home(s.lineup, s.category, ch.id, Panel.Groups) },
                 onSettings = { screen = Screen.Settings(s.lineup) },
                 allChannels = s.lineup.channels,
-                onOtherChannel = { ch -> screen = playOwnGroup(s.lineup, ch) },
+                onOtherChannel = { ch -> screen = playOwnGroup(s.lineup, ch).let { p -> if (s.back != null) (p as Screen.Playing).copy(back = s.back) else p } },
+                onBack = s.back?.let { b -> { _ -> screen = b.withLineup(s.lineup) } },
             )
         }
     }
