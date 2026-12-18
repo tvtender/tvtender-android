@@ -5,8 +5,8 @@ package app.tvtender.tv.data
 object SportsDemo {
     private const val MIN = 60_000L
     private fun logo(league: String, code: String) = "https://a.espncdn.com/i/teamlogos/$league/500-dark/$code.png"
-    private fun t(league: String, code: String, name: String, location: String, score: String? = null, color: String? = null, record: String? = null, rank: Int? = null) =
-        SportsTeam(name, location, name, code.uppercase(), logo(league, code), score, color, record, rank)
+    private fun t(league: String, code: String, name: String, location: String, score: String? = null, color: String? = null, record: String? = null, rank: Int? = null, abbr: String = code.uppercase()) =
+        SportsTeam(name, location, name, abbr, logo(league, code), score, color, record, rank)
 
     fun data(now: Long = System.currentTimeMillis()): Sports {
         val games = listOf(
@@ -29,7 +29,7 @@ object SportsDemo {
             ),
             SportsGame(
                 "NCAAF-3", "NCAAF", "College football", "UConn Huskies at Florida Atlantic Owls", now - 70 * MIN, true, "3rd 10:22", listOf("ESPNU"),
-                listOf(t("ncaa", "41", "Huskies", "UConn", "17", "000e2f", "8-4"), t("ncaa", "2226", "Owls", "Florida Atlantic", "14", "003366", "7-5", rank = 24)),
+                listOf(t("ncaa", "41", "Huskies", "UConn", "17", "000e2f", "8-4", abbr = "CONN"), t("ncaa", "2226", "Owls", "Florida Atlantic", "14", "003366", "7-5", rank = 24, abbr = "FAU")),
                 "FAU Stadium", "Boca Raton Bowl",
                 listOf(Leader("CONN", "PYDS", "J. Fagnano", "212 YDS, 2 TD", null)),
                 Situation(down = "3rd & 4 at FAU 18", possession = "CONN", redZone = true, lastPlay = "Fagnano pass to Marshall for 9 yards"),
@@ -44,7 +44,7 @@ object SportsDemo {
             ),
             SportsGame(
                 "NCAAB-5", "NCAAB", "College basketball", "North Carolina Tar Heels at Kentucky Wildcats", now + 18 * 60 * MIN, false, "", listOf("CBS"),
-                listOf(t("ncaa", "153", "Tar Heels", "North Carolina", color = "7bafd4", record = "9-2", rank = 11), t("ncaa", "96", "Wildcats", "Kentucky", color = "0033a0", record = "8-3", rank = 4)),
+                listOf(t("ncaa", "153", "Tar Heels", "North Carolina", color = "7bafd4", record = "9-2", rank = 11, abbr = "UNC"), t("ncaa", "96", "Wildcats", "Kentucky", color = "0033a0", record = "8-3", rank = 4, abbr = "UK")),
                 "Madison Square Garden", "CBS Sports Classic",
                 listOf(Leader("UK", "PTS", "O. Robinson", "17.4", null), Leader("UNC", "PTS", "S. Lubin", "15.9", null)),
                 null, listOf(GameChannel(3, "CBS 2", false)),

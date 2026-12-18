@@ -368,7 +368,7 @@ private fun TeamCardView(
             }
             Text(t.league, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Top).padding(top = 9.dp))
         }
-        Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
             CardBody(t, g, now, timeFormat, channelsOf)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
@@ -396,7 +396,7 @@ private fun CardBody(t: TeamCard, g: SportsGame?, now: Long, timeFormat: java.te
             }
             Matchup(if (g.home === us) "vs" else "at", them?.logo, them?.short ?: "", us?.score, them?.score, null)
             Text(situationText(g) ?: marginText(us?.short, us?.score, them?.short, them?.score), fontSize = 13.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(3.dp))
             Chip(true, channelsOf(g).firstOrNull()?.let { "Watch on  ${it.number}  ${it.name}" } ?: "Not on this TV's channels")
         }
         recent != null -> {
@@ -410,7 +410,7 @@ private fun CardBody(t: TeamCard, g: SportsGame?, now: Long, timeFormat: java.te
             Text(whenText(n.startMs, now, timeFormat).uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = Palette.muted)
             Matchup(if (n.home) "vs" else "at", n.opponentLogo, n.opponentName, null, null, null)
             (game?.note ?: game?.venue)?.let { Text(it, fontSize = 13.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(3.dp))
             val ch = game?.let { channelsOf(it).firstOrNull() }
             val tv = (game?.tv ?: n.tv).takeIf { it.isNotEmpty() }?.joinToString(", ")
             if (ch != null) Chip(false, "On  ${ch.number}  ${ch.name}")
@@ -422,7 +422,7 @@ private fun CardBody(t: TeamCard, g: SportsGame?, now: Long, timeFormat: java.te
 
 @Composable
 private fun Matchup(word: String, logo: String?, name: String, ours: String?, theirs: String?, won: Boolean?) {
-    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(word, fontSize = 16.sp, color = Palette.dim)
         Spacer(Modifier.width(8.dp))
         if (logo != null) { AsyncImage(logo, null, contentScale = ContentScale.Fit, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(8.dp)) }
@@ -439,7 +439,7 @@ private fun Matchup(word: String, logo: String?, name: String, ours: String?, th
 @Composable
 private fun Chip(watch: Boolean, text: String) {
     Row(
-        Modifier.clip(RoundedCornerShape(5.dp)).background(Palette.panel2).padding(horizontal = 10.dp, vertical = 5.dp),
+        Modifier.clip(RoundedCornerShape(5.dp)).background(Palette.panel2).padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(if (watch) Icons.Filled.PlayArrow else Icons.Filled.Notifications, null, tint = if (watch) Palette.text else Palette.amber, modifier = Modifier.size(14.dp))
