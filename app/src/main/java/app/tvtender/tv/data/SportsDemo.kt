@@ -72,4 +72,27 @@ object SportsDemo {
         )
         return Sports(now, emptyList(), teams, games)
     }
+    /** Settings → Sports' team list: the NHL in full, a few teams of the others; the household picks are the demo cards'. */
+    fun choices(): TeamChoices {
+        fun lg(league: String, vararg t: Pair<String, String>) = LeagueTeams(
+            league, t.map { (code, name) -> TeamChoice("$league|$code", name, name.substringAfterLast(' ').let { if (name.endsWith("Wings") || name.endsWith("Leafs") || name.endsWith("Jackets") || name.endsWith("Knights") || name.endsWith("Sox")) name.split(' ').takeLast(2).joinToString(" ") else it }, logo(league.lowercase(), code)) }.sortedBy { it.name },
+        )
+        return TeamChoices(
+            household = listOf("NHL|phi", "NBA|ny", "NFL|phi", "NFL|sf"),
+            leagues = listOf(
+                lg("NFL", "phi" to "Philadelphia Eagles", "sf" to "San Francisco 49ers", "det" to "Detroit Lions", "dal" to "Dallas Cowboys", "kc" to "Kansas City Chiefs", "buf" to "Buffalo Bills", "gb" to "Green Bay Packers", "pit" to "Pittsburgh Steelers"),
+                lg("NBA", "ny" to "New York Knicks", "bos" to "Boston Celtics", "det" to "Detroit Pistons", "lal" to "Los Angeles Lakers", "gs" to "Golden State Warriors", "mia" to "Miami Heat", "chi" to "Chicago Bulls", "den" to "Denver Nuggets"),
+                lg(
+                    "NHL", "ana" to "Anaheim Ducks", "bos" to "Boston Bruins", "buf" to "Buffalo Sabres", "cgy" to "Calgary Flames", "car" to "Carolina Hurricanes",
+                    "chi" to "Chicago Blackhawks", "col" to "Colorado Avalanche", "cbj" to "Columbus Blue Jackets", "dal" to "Dallas Stars", "det" to "Detroit Red Wings",
+                    "edm" to "Edmonton Oilers", "fla" to "Florida Panthers", "la" to "Los Angeles Kings", "min" to "Minnesota Wild", "mtl" to "Montreal Canadiens",
+                    "nsh" to "Nashville Predators", "nj" to "New Jersey Devils", "nyi" to "New York Islanders", "nyr" to "New York Rangers", "ott" to "Ottawa Senators",
+                    "phi" to "Philadelphia Flyers", "pit" to "Pittsburgh Penguins", "sj" to "San Jose Sharks", "sea" to "Seattle Kraken", "stl" to "St. Louis Blues",
+                    "tb" to "Tampa Bay Lightning", "tor" to "Toronto Maple Leafs", "utah" to "Utah Mammoth", "van" to "Vancouver Canucks", "vgk" to "Vegas Golden Knights",
+                    "wsh" to "Washington Capitals", "wpg" to "Winnipeg Jets",
+                ),
+                lg("MLB", "det" to "Detroit Tigers", "nyy" to "New York Yankees", "bos" to "Boston Red Sox", "lad" to "Los Angeles Dodgers", "chc" to "Chicago Cubs", "atl" to "Atlanta Braves", "hou" to "Houston Astros", "sea" to "Seattle Mariners"),
+            ),
+        )
+    }
 }

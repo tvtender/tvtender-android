@@ -96,6 +96,10 @@ fun SportsScreen(
     previewUrl: ((Channel) -> String)? = null,
     startAll: Boolean = false,
     spot: SportsSpot? = null,
+    /** Hold OK on a team card → Remove from my teams. */
+    onRemoveTeam: (TeamCard) -> Unit = {},
+    /** Hold OK on a team card → Add or change teams, on that team's league. */
+    onChangeTeams: ((String) -> Unit)? = null,
     onPlay: (Channel, SportsSpot) -> Unit = { _, _ -> },
     onBack: () -> Unit = {},
 ) {
@@ -164,8 +168,14 @@ fun SportsScreen(
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos { }; if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect } }
+    // Hold OK on a team card: its menu (remove it, or change teams).
+    var hold by remember { mutableStateOf<TeamCard?>(null) }
+    var holdPick by remember { mutableIntStateOf(0) }
+    var held by remember { mutableStateOf(false) }
+    val holdItems = if (onChangeTeams != null) 2 else 1
     BackHandler {
         when {
+            hold != null -> hold = null
             picker != null -> picker = null
             view == SportsPage.All && !startAll -> { view = SportsPage.Teams; area = SportsFocus.Cards }
             else -> onBack()
@@ -178,11 +188,26 @@ fun SportsScreen(
             .onPreviewKeyEvent { e ->
                 val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                 if (ok) {
-                    if (e.type == KeyEventType.KeyDown) okDown = true
-                    else if (e.type == KeyEventType.KeyUp && okDown) {
+                    if (e.type == KeyEventType.KeyDown) {
+                        if (e.nativeKeyEvent.repeatCount == 0) okDown = true
+                        else if (!held && hold == null && picker == null && view == SportsPage.Teams && area == SportsFocus.Cards) {
+                            teams.getOrNull(cardPick)?.let { held = true; hold = it; holdPick = 0 }
+                        }
+                    } else if (e.type == KeyEventType.KeyUp && held) {
+                        held = false
+                        okDown = false
+                    } else if (e.type == KeyEventType.KeyUp && okDown) {
                         okDown = false
                         val p = picker
+                        val h = hold
                         when {
+                            h != null -> {
+                                hold = null
+                                if (holdPick == 0) {
+                                    data = data?.let { x -> x.copy(teams = x.teams.filter { it.id != h.id }) }
+                                    onRemoveTeam(h)
+                                } else onChangeTeams?.invoke(h.league)
+                            }
                             p != null -> channelsOf(p).getOrNull(pickerPick)?.let { picker = null; onPlay(it, here()) }
                             view == SportsPage.Teams && area == SportsFocus.Ticker -> liveGames.getOrNull(tickerPick)?.let(::watch)
                             view == SportsPage.Teams -> {
@@ -201,6 +226,13 @@ fun SportsScreen(
                     return@onPreviewKeyEvent true
                 }
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (hold != null) {
+                    when (e.key) {
+                        Key.DirectionUp -> holdPick = (holdPick - 1).coerceAtLeast(0)
+                        Key.DirectionDown -> holdPick = (holdPick + 1).coerceAtMost(holdItems - 1)
+                    }
+                    return@onPreviewKeyEvent e.key != Key.Back
+                }
                 val p = picker
                 if (p != null) {
                     val n = channelsOf(p).size
@@ -300,6 +332,23 @@ fun SportsScreen(
         picker?.let { g ->
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)))
             ChannelPicker(g, channelsOf(g), pickerPick, isFav, Modifier.align(Alignment.Center))
+        }
+        val h = hold
+        if (h != null && d != null && view == SportsPage.Teams) {
+            // The card stays bright over the dimmed screen, with its menu in the next column.
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val cardW = (maxWidth - 56.dp - 24.dp) / COLS
+                val r = cardPick / COLS
+                val onScreenRow = r - (r - 1).coerceAtLeast(0)
+                val c = cardPick % COLS
+                val top = 58.dp + (206.dp + 12.dp) * onScreenRow
+                fun left(col: Int) = 28.dp + (cardW + 12.dp) * col
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)))
+                Box(Modifier.padding(start = left(c), top = top).size(cardW, 206.dp)) {
+                    TeamCardView(h, d.gameOf(h), true, now, timeFormat, ::channelsOf)
+                }
+                TeamMenu(h, holdPick, onChangeTeams != null, Modifier.padding(start = left(if (c < COLS - 1) c + 1 else c - 1), top = top).width(cardW))
+            }
         }
     }
 }
@@ -722,6 +771,37 @@ private fun ChannelPicker(g: SportsGame, channels: List<Channel>, pick: Int, isF
                 if (isFav(ch)) Icon(Icons.Filled.Star, null, tint = Palette.amber, modifier = Modifier.size(15.dp))
             }
         }
+    }
+}
+
+/** What holding OK on a team card offers. */
+@Composable
+private fun TeamMenu(t: TeamCard, pick: Int, canChange: Boolean, modifier: Modifier) {
+    val shape = RoundedCornerShape(10.dp)
+    Column(modifier.clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(t.logo, null, contentScale = ContentScale.Fit, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.width(9.dp))
+            Column {
+                Text(t.short, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = Palette.text, maxLines = 1)
+                Text(t.league, fontSize = 10.sp, color = Palette.muted, maxLines = 1)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
+        val items = listOfNotNull("✕" to "Remove from my teams", ("＋" to "Add or change teams…").takeIf { canChange })
+        Column(Modifier.padding(6.dp)) {
+            items.forEachIndexed { i, (icon, label) ->
+                val on = i == pick
+                Row(
+                    Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(6.dp)).background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(icon, fontSize = 15.sp, color = if (on) Palette.onHighlight else Palette.muted, modifier = Modifier.width(26.dp))
+                    Text(label, fontSize = 15.sp, color = if (on) Palette.onHighlight else Palette.text, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
+                }
+            }
+        }
+        Text("Back closes", fontSize = 10.sp, color = Palette.dim, modifier = Modifier.padding(start = 15.dp, bottom = 10.dp))
     }
 }
 

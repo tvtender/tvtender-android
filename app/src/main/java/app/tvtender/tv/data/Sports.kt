@@ -164,9 +164,35 @@ data class Sports(val nowMs: Long, val failed: List<String>, val teams: List<Tea
             standing = o.str("standing"), last = teamGame(o["last"] as? JsonObject), next = teamGame(o["next"] as? JsonObject),
         )
 
+        /** The teams a TV can pick, from get_sports_teams (server 0.9.6 and later); null for an older server. */
+        fun parseChoices(e: JsonElement): TeamChoices? {
+            val o = e as? JsonObject ?: return null
+            val leagues = o.arr("leagues").mapNotNull { l ->
+                val x = l as? JsonObject ?: return@mapNotNull null
+                LeagueTeams(
+                    x.str("league") ?: return@mapNotNull null,
+                    x.arr("teams").mapNotNull { t ->
+                        val y = t as? JsonObject ?: return@mapNotNull null
+                        TeamChoice(y.str("id") ?: return@mapNotNull null, y.str("name").orEmpty(), y.str("short").orEmpty(), y.str("logo"))
+                    },
+                )
+            }
+            if (leagues.isEmpty()) return null
+            return TeamChoices(o.arr("household").mapNotNull { it.str() }, leagues)
+        }
+
         private fun JsonElement.str(): String? = (this as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
         private fun JsonObject.str(k: String): String? = this[k]?.str()
         private fun JsonObject.long(k: String): Long? = str(k)?.toDoubleOrNull()?.toLong()
         private fun JsonObject.arr(k: String): List<JsonElement> = (this[k] as? JsonArray).orEmpty()
     }
+}
+
+/** A team the TV can pick as a favorite: id "NHL|det", name "Detroit Red Wings", short "Red Wings". */
+data class TeamChoice(val id: String, val name: String, val short: String, val logo: String?)
+data class LeagueTeams(val league: String, val teams: List<TeamChoice>)
+
+/** Every pickable team by league, and the household's favorites (Admin → Sports) for a TV with none of its own. */
+data class TeamChoices(val household: List<String>, val leagues: List<LeagueTeams>) {
+    fun team(id: String): TeamChoice? = leagues.firstNotNullOfOrNull { l -> l.teams.firstOrNull { it.id == id } }
 }

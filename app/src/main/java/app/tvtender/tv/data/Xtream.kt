@@ -76,7 +76,12 @@ class Xtream(private val login: SavedLogin) {
     }
 
     /** Games and favorite teams for the Sports screen; null when the server is too old to have them. */
-    suspend fun sports(): Sports? = withContext(Dispatchers.IO) { Sports.parse(api("get_sports")) }
+    suspend fun sports(teams: List<String>? = null): Sports? = withContext(Dispatchers.IO) {
+        Sports.parse(api("get_sports", if (teams.isNullOrEmpty()) emptyMap() else mapOf("teams" to teams.joinToString(","))))
+    }
+
+    /** Every team this TV can pick as a favorite, and the household's picks; null when the server is too old. */
+    suspend fun sportsTeams(): TeamChoices? = withContext(Dispatchers.IO) { Sports.parseChoices(api("get_sports_teams")) }
 
     /** Where the player opens a channel; TV Tender redirects it to the provider. */
     fun streamUrl(channel: Channel): String = "${login.server}/live/${login.username}/${login.password}/${channel.id}.ts"

@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,13 +63,24 @@ import app.tvtender.tv.data.Updates
 import kotlinx.coroutines.launch
 
 /** Settings' pages, in the order of the list on the left. */
-private enum class Category(val label: String) { General("General"), Guide("Guide"), Appearance("Appearance"), About("About") }
+private enum class Category(val label: String) { General("General"), Guide("Guide"), Sports("Sports"), Appearance("Appearance"), About("About") }
+
+/** Settings → Sports: the team list (loaded when the page opens), this TV's own picks and where to keep them. */
+class SportsPicker(
+    val load: suspend () -> app.tvtender.tv.data.TeamChoices?,
+    val mine: List<String>?,
+    /** This TV's picks, or null when none are left (the household's are used again). */
+    val onChange: (List<String>?) -> Unit,
+    /** Opens on this league's teams (from a team card's "Add or change teams"). */
+    val startLeague: String? = null,
+)
 
 /**
  * Settings: categories down the left, the chosen one's settings on the right (like the guide's groups). Up/Down in
  * the list shows each page as you go; Right or OK goes into it, Left or Back comes back to the list, Back again
  * closes Settings. An update waiting opens on About with its button ready, since that's usually why someone came.
- * [startCategory] ("general", "guide", "appearance", "about") is for screenshots.
+ * [startCategory] ("general", "guide", "sports", "appearance", "about") opens on that page; Sports shows only with [sports]
+ * (a server that has it), and opens straight into its teams.
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class) // focusProperties.enter
 @Composable
@@ -81,12 +93,13 @@ fun SettingsScreen(
     confirming: Boolean = false,
     update: Updates.Available? = null,
     startCategory: String? = null,
+    sports: SportsPicker? = null,
 ) {
+    val cats = Category.entries.filter { it != Category.Sports || sports != null }
     val opensOnAbout = update != null || confirming
-    var cat by remember {
-        mutableStateOf(Category.entries.firstOrNull { it.name.equals(startCategory, ignoreCase = true) } ?: if (opensOnAbout) Category.About else Category.General)
-    }
-    var inPane by remember { mutableStateOf(opensOnAbout) }
+    val asked = cats.firstOrNull { it.name.equals(startCategory, ignoreCase = true) }
+    var cat by remember { mutableStateOf(asked ?: if (opensOnAbout) Category.About else Category.General) }
+    var inPane by remember { mutableStateOf(opensOnAbout || asked == Category.Sports) }
     var confirm by remember { mutableStateOf(confirming) }
     val listFocus = remember { FocusRequester() }
     val paneFocus = remember { FocusRequester() } // the first button of the page showing
@@ -95,7 +108,8 @@ fun SettingsScreen(
     BackHandler {
         when {
             confirm -> confirm = false
-            inPane -> inPane = false
+            // Opened on a page from elsewhere (a team card's menu): Back goes straight back there.
+            inPane && asked == null -> inPane = false
             else -> onBack()
         }
     }
@@ -108,8 +122,8 @@ fun SettingsScreen(
                 .onKeyEvent {
                     if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
                     when (it.key) {
-                        Key.DirectionUp -> { cat = Category.entries[(cat.ordinal - 1).coerceAtLeast(0)]; true }
-                        Key.DirectionDown -> { cat = Category.entries[(cat.ordinal + 1).coerceAtMost(Category.entries.lastIndex)]; true }
+                        Key.DirectionUp -> { cat = cats[(cats.indexOf(cat) - 1).coerceAtLeast(0)]; true }
+                        Key.DirectionDown -> { cat = cats[(cats.indexOf(cat) + 1).coerceAtMost(cats.lastIndex)]; true }
                         Key.DirectionRight, Key.DirectionCenter, Key.Enter -> { inPane = true; true }
                         else -> false
                     }
@@ -118,7 +132,7 @@ fun SettingsScreen(
         ) {
             Text("SETTINGS", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 28.dp))
             Spacer(Modifier.height(14.dp))
-            Category.entries.forEach { c ->
+            cats.forEach { c ->
                 val on = c == cat && !inPane
                 Row(
                     Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp).clip(RoundedCornerShape(2.dp))
@@ -142,6 +156,7 @@ fun SettingsScreen(
                 // Left moves along a row of choices; from the leftmost one it goes back to the list.
                 .onPreviewKeyEvent {
                     if (it.type != KeyEventType.KeyDown || it.key != Key.DirectionLeft) return@onPreviewKeyEvent false
+                    if (cat == Category.Sports) return@onPreviewKeyEvent false // its team grid moves itself, and says when to leave
                     if (!focusManager.moveFocus(FocusDirection.Left)) inPane = false
                     true
                 }
@@ -152,6 +167,7 @@ fun SettingsScreen(
             when (cat) {
                 Category.General -> StartOnBootSection(paneFocus)
                 Category.Guide -> GuideNamesSection(paneFocus)
+                Category.Sports -> sports?.let { SportsSection(it, paneFocus, inPane) { inPane = false } }
                 Category.Appearance -> AppearanceSection(paneFocus)
                 Category.About -> AboutSection(tvName, server, version, update, confirm, { confirm = it }, onSetUpAgain, paneFocus)
             }
@@ -405,5 +421,167 @@ private fun GuideNamesSection(focus: FocusRequester) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         ChoiceButton("By number", !GuideLook.sortByName, null, { GuideLook.setSortByName(context, false) })
         ChoiceButton("By name", GuideLook.sortByName, null, { GuideLook.setSortByName(context, true) })
+    }
+}
+
+private const val TEAM_COLS = 8
+/** Your teams shown as chips; the rest as "+2 more". */
+private const val CHIPS = 3
+
+/**
+ * Sports: this TV's favorite teams. League tabs over a grid of every team's logo; OK picks or unpicks. With no
+ * picks of its own the TV uses the household's (Admin → Sports), shown picked here; the first change makes them
+ * this TV's own. Keys are handled here (a grid, not Android focus search); Left from the first column leaves.
+ */
+@Composable
+private fun SportsSection(picker: SportsPicker, focus: FocusRequester, active: Boolean, onLeave: () -> Unit) {
+    var choices by remember { mutableStateOf<app.tvtender.tv.data.TeamChoices?>(null) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        val r = runCatching { picker.load() }
+        choices = r.getOrNull()
+        if (choices == null) failed = if (r.isSuccess) "Picking teams on the TV needs TV Tender 0.9.6 or newer on the server." else "Couldn't load the teams. Try again later."
+    }
+    var mine by remember { mutableStateOf(picker.mine) }
+    var tab by remember { mutableStateOf(0) }
+    var started by remember { mutableStateOf(false) }
+    var onTabs by remember { mutableStateOf(false) }
+    var pick by remember { mutableStateOf(0) }
+    var okDown by remember { mutableStateOf(false) }
+    val c = choices
+    if (c != null && !started) {
+        started = true
+        tab = c.leagues.indexOfFirst { it.league == picker.startLeague }.coerceAtLeast(0)
+    }
+    val picked = mine ?: c?.household.orEmpty()
+    val teams = c?.leagues?.getOrNull(tab)?.teams.orEmpty()
+    if (pick > teams.lastIndex) pick = teams.lastIndex.coerceAtLeast(0)
+    fun toggle(id: String) {
+        val next = if (id in picked) picked - id else picked + id
+        mine = next.ifEmpty { null }
+        picker.onChange(mine)
+    }
+
+    Text("Your teams get cards on the Sports screen. For this TV only. OK picks or unpicks.", fontSize = 14.sp, color = Palette.muted, maxLines = 1)
+    Spacer(Modifier.height(12.dp))
+    Column(
+        Modifier.fillMaxWidth().focusRequester(focus)
+            .onPreviewKeyEvent { e ->
+                val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                if (ok) {
+                    if (e.type == KeyEventType.KeyDown) okDown = true
+                    else if (e.type == KeyEventType.KeyUp && okDown) {
+                        okDown = false
+                        if (onTabs) onTabs = false else teams.getOrNull(pick)?.let { toggle(it.id) }
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val tabs = c?.leagues?.size ?: 0
+                if (onTabs || teams.isEmpty()) when (e.key) {
+                    Key.DirectionLeft -> if (tab > 0) { tab--; pick = 0 } else onLeave()
+                    Key.DirectionRight -> if (tab < tabs - 1) { tab++; pick = 0 }
+                    Key.DirectionDown -> if (teams.isNotEmpty()) onTabs = false
+                    Key.DirectionUp -> {}
+                    else -> return@onPreviewKeyEvent false
+                } else when (e.key) {
+                    Key.DirectionLeft -> if (pick % TEAM_COLS == 0) onLeave() else pick--
+                    Key.DirectionRight -> if (pick % TEAM_COLS < TEAM_COLS - 1 && pick < teams.lastIndex) pick++
+                    Key.DirectionUp -> if (pick < TEAM_COLS) onTabs = true else pick -= TEAM_COLS
+                    Key.DirectionDown -> if (pick / TEAM_COLS < teams.lastIndex / TEAM_COLS) pick = (pick + TEAM_COLS).coerceAtMost(teams.lastIndex)
+                    else -> return@onPreviewKeyEvent false
+                }
+                true
+            }
+            .focusable(),
+    ) {
+        if (c == null) {
+            Text(failed ?: "Loading teams…", fontSize = 16.sp, color = Palette.muted)
+            return@Column
+        }
+        // Your teams, in the order picked.
+        Row(
+            Modifier.fillMaxWidth().height(34.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("YOUR TEAMS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, color = Palette.muted)
+            Spacer(Modifier.width(4.dp))
+            if (picked.isEmpty()) Text("None yet", fontSize = 15.sp, color = Palette.dim)
+            val known = picked.mapNotNull { id -> c.team(id)?.let { id to it } }
+            known.take(CHIPS).forEach { (id, t) ->
+                val shape = RoundedCornerShape(17.dp)
+                Row(
+                    Modifier.height(32.dp).clip(shape).background(Palette.panel2).border(1.dp, Palette.border, shape).padding(start = 7.dp, end = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    coil.compose.AsyncImage(t.logo, null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(t.short.ifEmpty { t.name }, fontSize = 13.sp, color = Palette.text, maxLines = 1)
+                    Spacer(Modifier.width(5.dp))
+                    Text(id.substringBefore("|"), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, color = Palette.muted)
+                }
+            }
+            if (known.size > CHIPS) Text("+${known.size - CHIPS} more", fontSize = 13.sp, color = Palette.muted)
+        }
+        Spacer(Modifier.height(18.dp))
+        // League tabs, each with how many of its teams are picked.
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            c.leagues.forEachIndexed { i, l ->
+                val lit = active && onTabs && i == tab
+                val shape = RoundedCornerShape(16.dp)
+                val count = picked.count { it.startsWith("${l.league}|") }
+                Row(
+                    Modifier.height(32.dp).clip(shape)
+                        .background(if (lit) Palette.highlight else if (i == tab) Palette.panel2 else Color.Transparent)
+                        .border(1.dp, if (lit) Color.Transparent else if (i == tab) Palette.muted else Palette.border, shape)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(l.league, fontSize = 14.sp, color = if (lit) Palette.onHighlight else Palette.text)
+                    if (count > 0) {
+                        Spacer(Modifier.width(7.dp))
+                        Box(Modifier.size(15.dp).clip(CircleShape).background(Palette.accent), contentAlignment = Alignment.Center) {
+                            Text("$count", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Palette.bg)
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(15.dp))
+        // The league's teams, 8 across.
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            teams.chunked(TEAM_COLS).forEachIndexed { r, row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    for (k in 0 until TEAM_COLS) {
+                        val i = r * TEAM_COLS + k
+                        val t = row.getOrNull(k)
+                        Box(Modifier.weight(1f).height(60.dp)) {
+                            if (t != null) TeamTile(t, t.id in picked, active && !onTabs && i == pick)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeamTile(t: app.tvtender.tv.data.TeamChoice, picked: Boolean, focused: Boolean) {
+    val shape = RoundedCornerShape(7.dp)
+    Box(
+        Modifier.fillMaxSize().clip(shape)
+            .background(if (focused) Palette.highlight else if (picked) Palette.accent.copy(alpha = 0.14f) else Palette.panel)
+            .border(if (picked && !focused) 1.5.dp else 1.dp, if (focused) Color.Transparent else if (picked) Palette.accent else Palette.border, shape),
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            coil.compose.AsyncImage(t.logo, null, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                t.short.ifEmpty { t.name }, fontSize = 10.sp, letterSpacing = 0.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                color = if (focused) Palette.onHighlight else Palette.text, fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal,
+            )
+        }
+        if (picked) Text("✓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (focused) Palette.onHighlight else Palette.accent, modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 5.dp))
     }
 }

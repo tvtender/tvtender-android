@@ -71,4 +71,9 @@ class TvPrefs(context: Context, username: String) {
     var lastChannel: Int?
         get() = prefs.getInt("last", -1).takeIf { it >= 0 }
         set(v) = prefs.edit().putInt("last", v ?: -1).apply()
+
+    /** This TV's own favorite teams ("NHL|det"), in the order picked; null to use the household's. */
+    var sportsTeams: List<String>?
+        get() = prefs.getString("sports-teams", null)?.split(",")?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
+        set(v) = prefs.edit().putString("sports-teams", v?.takeIf { it.isNotEmpty() }?.joinToString(",")).apply()
 }

@@ -112,6 +112,11 @@ class MainActivity : ComponentActivity() {
                     "film" -> app.tvtender.tv.ui.MockFilmDetails()
                     "series" -> app.tvtender.tv.ui.MockSeriesDetails()
                     "vod-player" -> app.tvtender.tv.ui.MockVodPlayer()
+                    // Settings → Sports with a made-up team list (no picks of its own: the household's show picked).
+                    "settings-sports" -> SettingsScreen(
+                        "Living room", "tv.example.com", appVersion(this), startCategory = "sports",
+                        sports = app.tvtender.tv.ui.SportsPicker({ app.tvtender.tv.data.SportsDemo.choices() }, null, {}, intent.getStringExtra("league") ?: "NHL"),
+                    )
                     // Sports with made-up games on the demo channels; the preview plays files/preview.ts.
                     "sports", "sports-all" -> DemoSports(filesDir, screen == "sports-all")
                     "failed" -> Message(
@@ -159,7 +164,8 @@ private sealed interface Screen {
     data class Home(val lineup: Lineup, val category: String? = null, val channel: Int? = null, val panel: Panel = Panel.None) : Screen
     /** [list] is what Up/Down moves through: the group (or favourites) the channel was picked from. */
     data class Playing(val lineup: Lineup, val list: List<Channel>, val channel: Channel, val category: String, val back: Screen? = null) : Screen
-    data class Settings(val lineup: Lineup) : Screen
+    /** Settings, on [start] ("sports"; [league] for its teams), going back to [back] (else the menu). */
+    data class Settings(val lineup: Lineup, val start: String? = null, val league: String? = null, val back: Screen? = null) : Screen
     /** Search from the menu; Back returns to the menu over [category] and [channel]. */
     data class Search(val lineup: Lineup, val category: String, val channel: Int?, val query: String = "") : Screen
     data class Failed(val message: String) : Screen
@@ -244,10 +250,18 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     LaunchedEffect(login) {
         val l = login ?: return@LaunchedEffect
         retryUntilAnswered {
-            val r = runCatching { Xtream(l).sports() }
+            val r = runCatching { Xtream(l).sports(prefs?.sportsTeams) }
             r.getOrNull()?.let { sports = it }
             r.isSuccess
         }
+    }
+    // This TV's own favorite teams changed (Settings → Sports, or a team card's menu): read the cards again.
+    var teamsChanged by remember(login) { mutableStateOf(0) }
+    LaunchedEffect(teamsChanged) {
+        val l = login ?: return@LaunchedEffect
+        if (teamsChanged == 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(600)
+        runCatching { Xtream(l).sports(prefs?.sportsTeams) }.getOrNull()?.let { sports = it }
     }
     // Search's movies and series: loaded once the TV has settled on a channel, at most once an hour, so the
     // first search doesn't wait for thousands of titles.
@@ -613,7 +627,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             val l = login ?: return
             val x = remember(l) { Xtream(l) }
             app.tvtender.tv.ui.SportsScreen(
-                load = { x.sports()?.also { sports = it } },
+                load = { x.sports(prefs?.sportsTeams)?.also { sports = it } },
                 initial = sports,
                 channels = s.lineup.channels,
                 favourites = favourites,
@@ -622,6 +636,13 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                 startAll = s.all,
                 spot = s.spot,
                 onPlay = { ch, spot -> screen = (playOwnGroup(s.lineup, ch) as Screen.Playing).copy(back = s.copy(spot = spot)) },
+                onRemoveTeam = { t ->
+                    val base = prefs?.sportsTeams ?: sports?.teams?.map { it.id }.orEmpty()
+                    prefs?.sportsTeams = base - t.id
+                    sports = sports?.let { it.copy(teams = it.teams.filter { x -> x.id != t.id }) }
+                    teamsChanged++
+                },
+                onChangeTeams = { league -> screen = Screen.Settings(s.lineup, "sports", league, back = s.copy(spot = null)) },
                 onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
             )
         }
@@ -638,8 +659,15 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                         setupError = null
                         screen = Screen.Setup
                     },
-                    onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
+                    onBack = { screen = s.back?.withLineup(s.lineup) ?: Screen.Home(s.lineup, panel = Panel.Menu) },
                     update = update,
+                    startCategory = s.start,
+                    sports = if (sports == null) null else app.tvtender.tv.ui.SportsPicker(
+                        load = { Xtream(l).sportsTeams() },
+                        mine = prefs?.sportsTeams,
+                        onChange = { prefs?.sportsTeams = it; teamsChanged++ },
+                        startLeague = s.league,
+                    ),
                 )
             }
         }
@@ -768,7 +796,7 @@ private fun DemoSports(filesDir: java.io.File, all: Boolean) {
     app.tvtender.tv.ui.SportsScreen(
         load = { data }, initial = data,
         channels = Demo.channels, favourites = Demo.channels.filter { it.favourite }.map { it.id }.toSet(),
-        player = player, previewUrl = { "file://$filesDir/preview.ts?${it.id}" }, startAll = all,
+        player = player, previewUrl = { "file://$filesDir/preview.ts?${it.id}" }, startAll = all, onChangeTeams = {},
     )
 }
 
