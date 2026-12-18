@@ -44,6 +44,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +52,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
@@ -158,7 +161,7 @@ fun SearchScreen(
             f.channels.isEmpty() && f.shows.isEmpty() && f.titles.isEmpty() && (!hasTitles || index != null) ->
                 Text("Nothing found for “$query”.", fontSize = 15.sp, color = Palette.muted)
             else -> Row(Modifier.fillMaxSize()) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(if (hasTitles) 0.75f else 1f)) {
                     Header("CHANNELS", f.channels.size)
                     if (f.channels.isEmpty()) None("No channel names match.")
                     LazyColumn(Modifier.fillMaxSize()) {
@@ -176,14 +179,39 @@ fun SearchScreen(
                     }
                 }
                 Spacer(Modifier.width(if (hasTitles) 24.dp else 32.dp))
-                Column(Modifier.weight(if (hasTitles) 1.1f else 1.2f)) {
+                Column(Modifier.weight(if (hasTitles) 1.55f else 1.2f)) {
                     Header("IN THE GUIDE", f.shows.size)
                     if (f.shows.isEmpty()) None(if (query.length < 2) "Type two letters or more for programs." else "No programs coming up match.")
                     LazyColumn(Modifier.fillMaxSize()) {
                         items(f.shows, key = { (ch, p) -> "${ch.id}-${p.startMs}" }) { (ch, p) ->
                             val airing = p.startMs <= now && p.endMs > now
                             val episode = p.subTitle.takeIf { it.isNotBlank() && it != p.title }
-                            TvRow({ if (airing) onPlay(ch) else onGuide(ch) }, Modifier.fillMaxWidth(), height = if (episode != null) 62.dp else 52.dp) { focus ->
+                            if (hasTitles) {
+                                // Three columns: the channel goes under the title so the title keeps the room.
+                                TvRow({ if (airing) onPlay(ch) else onGuide(ch) }, Modifier.fillMaxWidth(), height = 62.dp) { focus ->
+                                    Text(
+                                        if (airing) "Now" else whenText(p.startMs, now, timeFormat, stacked = true),
+                                        fontSize = 14.sp, fontWeight = if (airing) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (focus) Palette.onHighlight else if (airing) Palette.accent else Palette.muted,
+                                        modifier = Modifier.width(76.dp), maxLines = 2, lineHeight = 16.sp,
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(p.title, fontSize = 16.sp, color = onFocus(focus), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            buildAnnotatedString {
+                                                withStyle(SpanStyle(color = onFocus(focus, Palette.dim))) { append(ch.name) }
+                                                if (episode != null) {
+                                                    withStyle(SpanStyle(color = onFocus(focus, Palette.dim))) { append("  ·  ") }
+                                                    withStyle(SpanStyle(color = if (focus) Palette.onHighlightMuted else SUBTITLE)) {
+                                                        append(matchPicked(episode, query, if (focus) Palette.brand else Palette.accent))
+                                                    }
+                                                }
+                                            },
+                                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            } else TvRow({ if (airing) onPlay(ch) else onGuide(ch) }, Modifier.fillMaxWidth(), height = if (episode != null) 62.dp else 52.dp) { focus ->
                                 Text(
                                     if (airing) "Now" else whenText(p.startMs, now, timeFormat),
                                     fontSize = 14.sp, fontWeight = if (airing) FontWeight.SemiBold else FontWeight.Normal,
@@ -198,14 +226,14 @@ fun SearchScreen(
                                     )
                                 }
                                 Spacer(Modifier.width(14.dp))
-                                Text(ch.name, fontSize = 14.sp, color = onFocus(focus, Palette.dim), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(if (hasTitles) 110.dp else 150.dp))
+                                Text(ch.name, fontSize = 14.sp, color = onFocus(focus, Palette.dim), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(150.dp))
                             }
                         }
                     }
                 }
                 if (hasTitles) {
                     Spacer(Modifier.width(24.dp))
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(0.9f)) {
                         Header("MOVIES & SERIES", f.titles.size)
                         when {
                             index == null -> None("Loading movies and series…")
@@ -249,13 +277,13 @@ private fun Header(label: String, count: Int) {
     )
 }
 
-/** "7:30 PM" today, "Wed 7:30 PM" another day. */
-private fun whenText(ms: Long, now: Long, timeFormat: java.text.DateFormat): String {
+/** "7:30 PM" today, "Wed 7:30 PM" another day ([stacked]: the day on its own line). */
+private fun whenText(ms: Long, now: Long, timeFormat: java.text.DateFormat, stacked: Boolean = false): String {
     val a = Calendar.getInstance().apply { timeInMillis = ms }
     val b = Calendar.getInstance().apply { timeInMillis = now }
     val sameDay = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
     val time = timeFormat.format(Date(ms))
-    return if (sameDay) time else android.text.format.DateFormat.format("EEE", Date(ms)).toString() + " " + time
+    return if (sameDay) time else android.text.format.DateFormat.format("EEE", Date(ms)).toString() + (if (stacked) "\n" else " ") + time
 }
 
 /** Lower case without accents, so "cafe" finds "Café". */

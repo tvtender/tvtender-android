@@ -81,6 +81,8 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
         val url = "${login.server}/xmltv.php".toHttpUrl().newBuilder()
             .addQueryParameter("username", login.username)
             .addQueryParameter("password", login.password)
+            // TV Tender 0.9.3+: episode lines split out of titles and Live / New marks as flags (others ignore it).
+            .addQueryParameter("tidy", "1")
             .build()
         val stored = http.newCall(Request.Builder().url(url).build()).execute().use { res ->
             if (res.code == 401 || res.code == 403) throw LoginRefused()
