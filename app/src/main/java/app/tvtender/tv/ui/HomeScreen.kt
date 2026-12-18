@@ -110,6 +110,8 @@ private const val PAGE = 7 // rows on screen
 private val ELAPSED = Color(0xFF29313A)
 private val SELECTED_IDLE = Color(0xFF323B46)
 private val ELAPSED_ON_HIGHLIGHT = Color(0xFFC4D1DE)
+private val LIVE_DOT = Color(0xFFFF5A5F)
+private val LIVE_DOT_ON_HIGHLIGHT = Color(0xFFD93338)
 
 /**
  * The app's home: the TV guide for one channel group, with the selected channel playing muted top left.
@@ -617,7 +619,15 @@ private fun GuideRow(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         val cont = if (p.startMs < window && !gap) "‹ " else ""
+                        // Markers for what's still to come: a red dot before a live program, a small NEW after a new one.
+                        val marks = !gap && p.endMs > now
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (marks && p.flags and Programme.LIVE != 0) {
+                            Box(Modifier.size(11.dp).background(LIVE_DOT.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(7.dp).background(if (focused) LIVE_DOT_ON_HIGHLIGHT else LIVE_DOT, CircleShape))
+                            }
+                            Spacer(Modifier.width(7.dp))
+                        }
                         Text(
                             cont + p.title, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false),
                             color = when {
@@ -627,6 +637,13 @@ private fun GuideRow(
                             },
                             fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
+                        if (marks && p.flags and Programme.NEW != 0) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "NEW", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.75.sp, maxLines = 1,
+                                color = if (focused) Palette.brand else Palette.accent,
+                            )
+                        }
                         // A reminder is set: an amber bell after the title.
                         if (!gap && reminded(p)) {
                             Spacer(Modifier.width(6.dp))
