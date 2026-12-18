@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SportsFootball
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,6 +94,7 @@ private enum class MenuEntry(val label: String, val icon: ImageVector) {
     Continue("Continue watching", Icons.Filled.History),
     Search("Search", Icons.Filled.Search),
     LiveTv("Live TV", Icons.Filled.LiveTv),
+    Sports("Sports", Icons.Filled.SportsFootball),
     Films("Movies", Icons.Filled.Movie),
     Series("Series", Icons.Filled.VideoLibrary),
     Settings("Settings", Icons.Filled.Settings),
@@ -153,6 +155,9 @@ fun HomeScreen(
     /** This TV gets series: the menu has Series. */
     hasSeries: Boolean = false,
     onSeries: () -> Unit = {},
+    /** The server has games for this TV: the menu has Sports, after Live TV. */
+    hasSports: Boolean = false,
+    onSports: () -> Unit = {},
     /** Movies and series part-way through: the menu has Continue watching, with this count. */
     continueCount: Int = 0,
     onContinue: () -> Unit = {},
@@ -162,8 +167,8 @@ fun HomeScreen(
     onToggleReminder: (Channel, Programme) -> Unit = { _, _ -> },
 ) {
     // The menu's entries: Films only when this TV gets films.
-    val menu = remember(hasFilms, hasSeries, continueCount > 0) {
-        MenuEntry.entries.filter { (it != MenuEntry.Films || hasFilms) && (it != MenuEntry.Series || hasSeries) && (it != MenuEntry.Continue || continueCount > 0) }
+    val menu = remember(hasFilms, hasSeries, hasSports, continueCount > 0) {
+        MenuEntry.entries.filter { (it != MenuEntry.Films || hasFilms) && (it != MenuEntry.Series || hasSeries) && (it != MenuEntry.Sports || hasSports) && (it != MenuEntry.Continue || continueCount > 0) }
     }
     val context = LocalContext.current
     val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(context) }
@@ -258,6 +263,7 @@ fun HomeScreen(
             MenuEntry.Continue -> onContinue()
             MenuEntry.Films -> onFilms()
             MenuEntry.Series -> onSeries()
+            MenuEntry.Sports -> onSports()
             MenuEntry.Settings -> onSettings()
         }
     }

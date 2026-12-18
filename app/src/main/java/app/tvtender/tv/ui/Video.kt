@@ -141,10 +141,11 @@ fun VideoSurface(player: Player, modifier: Modifier) {
  * through a list doesn't start a stream for every row.
  */
 @Composable
-fun ChannelPreview(player: ExoPlayer, url: String?, modifier: Modifier, settleMs: Long = 700) {
+fun ChannelPreview(player: ExoPlayer, url: String?, modifier: Modifier, settleMs: Long = 700, muted: Boolean = false) {
     var failed by remember { mutableStateOf(false) }
     DisposableEffect(player) {
-        player.volume = 1f // sound stays on: going from the player to the guide shouldn't go quiet
+        // Sound stays on (going from the player to the guide shouldn't go quiet), except where [muted] asks.
+        player.volume = if (muted) 0f else 1f
         val l = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) { failed = true }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) failed = false }

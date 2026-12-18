@@ -112,6 +112,8 @@ class MainActivity : ComponentActivity() {
                     "film" -> app.tvtender.tv.ui.MockFilmDetails()
                     "series" -> app.tvtender.tv.ui.MockSeriesDetails()
                     "vod-player" -> app.tvtender.tv.ui.MockVodPlayer()
+                    // Sports with made-up games on the demo channels; the preview plays files/preview.ts.
+                    "sports", "sports-all" -> DemoSports(filesDir, screen == "sports-all")
                     "failed" -> Message(
                         "Couldn't load the channels from http://tv.example.com. Check the TV's internet connection.",
                         action = "Try again", second = "Set up this TV again",
@@ -171,6 +173,8 @@ private sealed interface Screen {
     /** Continue watching, from the menu, at [key] (coming back from a title). */
     data class Continue(val lineup: Lineup, val key: String? = null) : Screen
     data class EpisodePlaying(val lineup: Lineup, val series: app.tvtender.tv.data.Film, val category: String, val episode: app.tvtender.tv.data.Episode, val startMs: Long) : Screen
+    /** Sports, from the menu: the favorite teams' cards, or All games when [all]. */
+    data class Sports(val lineup: Lineup, val all: Boolean = false) : Screen
 }
 
 @Composable
@@ -231,6 +235,17 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             val r = runCatching { shows?.loadCategories() }
             hasSeries = r.getOrNull()?.isNotEmpty() == true
             seriesKnown = r.isSuccess
+            r.isSuccess
+        }
+    }
+    // Sports: the menu offers it when the server answers get_sports (0.9.4 and later). The answer is kept,
+    // so the screen opens with it while a fresh one loads.
+    var sports by remember(login) { mutableStateOf<app.tvtender.tv.data.Sports?>(null) }
+    LaunchedEffect(login) {
+        val l = login ?: return@LaunchedEffect
+        retryUntilAnswered {
+            val r = runCatching { Xtream(l).sports() }
+            r.getOrNull()?.let { sports = it }
             r.isSuccess
         }
     }
@@ -493,6 +508,8 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                 onFilms = { screen = Screen.Films(s.lineup) },
                 hasSeries = hasSeries,
                 onSeries = { screen = Screen.Series(s.lineup) },
+                hasSports = sports != null,
+                onSports = { screen = Screen.Sports(s.lineup) },
                 continueCount = remember(s, hasFilms, hasSeries) { continueItems().size },
                 onContinue = { screen = Screen.Continue(s.lineup) },
             )
@@ -592,6 +609,21 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                 onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
             )
         }
+        is Screen.Sports -> {
+            val l = login ?: return
+            val x = remember(l) { Xtream(l) }
+            app.tvtender.tv.ui.SportsScreen(
+                load = { x.sports()?.also { sports = it } },
+                initial = sports,
+                channels = s.lineup.channels,
+                favourites = favourites,
+                player = player,
+                previewUrl = x::streamUrl,
+                startAll = s.all,
+                onPlay = { ch -> screen = playOwnGroup(s.lineup, ch) },
+                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
+            )
+        }
         is Screen.Settings -> {
             val l = login ?: return
             run {
@@ -678,6 +710,7 @@ private fun Screen.lineupOrNull(): Lineup? = when (this) {
     is Screen.SeriesPage -> lineup
     is Screen.Continue -> lineup
     is Screen.EpisodePlaying -> lineup
+    is Screen.Sports -> lineup
     Screen.Setup, Screen.Loading, is Screen.Failed -> null
 }
 
@@ -688,6 +721,7 @@ private fun Screen.withLineup(l: Lineup): Screen = when (this) {
     is Screen.Settings -> copy(lineup = l)
     is Screen.Search -> copy(lineup = l)
     is Screen.Continue -> copy(lineup = l)
+    is Screen.Sports -> copy(lineup = l)
     else -> this
 }
 
@@ -719,6 +753,20 @@ private fun DemoHome(filesDir: java.io.File, panel: Panel) {
         playingId = 3, startCategory = "all", startChannel = 3, startPanel = panel,
         // Demo preview: adb push some.ts /data/local/tmp/ then `adb shell run-as app.tvtender.tv cp /data/local/tmp/some.ts files/preview.ts`
         player = player, previewUrl = { "file://$filesDir/preview.ts" },
+    )
+}
+
+/** Sports with made-up games (SportsDemo) on the demo channels. */
+@Composable
+private fun DemoSports(filesDir: java.io.File, all: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val player = remember { tvPlayer(context) }
+    DisposableEffect(player) { onDispose { player.release() } }
+    val data = remember { app.tvtender.tv.data.SportsDemo.data() }
+    app.tvtender.tv.ui.SportsScreen(
+        load = { data }, initial = data,
+        channels = Demo.channels, favourites = Demo.channels.filter { it.favourite }.map { it.id }.toSet(),
+        player = player, previewUrl = { "file://$filesDir/preview.ts?${it.id}" }, startAll = all,
     )
 }
 

@@ -75,6 +75,9 @@ class Xtream(private val login: SavedLogin) {
         }
     }
 
+    /** Games and favorite teams for the Sports screen; null when the server is too old to have them. */
+    suspend fun sports(): Sports? = withContext(Dispatchers.IO) { Sports.parse(api("get_sports")) }
+
     /** Where the player opens a channel; TV Tender redirects it to the provider. */
     fun streamUrl(channel: Channel): String = "${login.server}/live/${login.username}/${login.password}/${channel.id}.ts"
 
