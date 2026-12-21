@@ -9,7 +9,6 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +40,8 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
     private val file = File(context.filesDir, "guide-${login.username}.json")
     private val timeFormat = DateFormat.getTimeFormat(context)
     private var job: Job? = null
+    /** The guide ids the running job reads (this TV's channels). */
+    private var ids: Set<String> = emptySet()
 
     /** All of a channel's programmes; empty while loading or when the channel has no guide. */
     fun programmes(channel: Channel): List<Programme> = channel.epgId?.let { byGuideId?.get(it) }.orEmpty()
@@ -54,21 +55,28 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
         return NowNext(now, next, nowMs)
     }
 
-    /** Loads the saved guide, then keeps it current while the app runs. [guideIds]: this TV's channels. */
+    /**
+     * Loads the saved guide, then keeps it current while the app runs. [guideIds]: this TV's channels. Called again
+     * with a fresh channel list: channels that weren't in the last one get their guide straight away.
+     */
     fun start(guideIds: Set<String>) {
-        if (job?.isActive == true) return
+        val running = job?.isActive == true
+        if (running && ids.containsAll(guideIds)) return
+        ids = guideIds
+        if (running) job?.cancel()
         job = scope.launch {
             val saved = withContext(Dispatchers.IO) { runCatching { read() }.getOrNull() }
             if (saved != null) byGuideId = saved.toProgrammes()
             // A guide saved by an older version lacks what this one reads (episode lines, genres): download now.
             var age = saved?.takeIf { it.v >= FORMAT }?.let { System.currentTimeMillis() - it.savedAt } ?: Long.MAX_VALUE
+            if (running) age = Long.MAX_VALUE // new channels: the saved guide doesn't have them
             while (isActive) {
                 if (age >= REFRESH_MS) {
                     val ok = runCatching { download(guideIds) }.isSuccess
                     if (!ok && byGuideId == null) byGuideId = emptyMap() // show the grid without a guide
-                    delay(if (ok) REFRESH_MS else RETRY_MS)
+                    waitCountingSleep(if (ok) REFRESH_MS else RETRY_MS)
                 } else {
-                    delay(REFRESH_MS - age)
+                    waitCountingSleep(REFRESH_MS - age)
                 }
                 age = REFRESH_MS
             }

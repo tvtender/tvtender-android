@@ -12,7 +12,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
 
-/** The login can't be used any more (revoked, person disabled, player deleted). */
+/**
+ * The server doesn't accept the login. Not always for good: servers before 0.9.7 also say this while a playlist is
+ * paused or after too many wrong passwords from the same home, so the saved login is never thrown away for it.
+ */
 class LoginRefused : IOException("login refused")
 
 /**

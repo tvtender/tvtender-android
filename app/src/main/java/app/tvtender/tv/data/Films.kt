@@ -135,8 +135,8 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
         }
 
     /** The categories this TV may see; empty when films (or series) are off for it. */
-    suspend fun loadCategories(): List<Category> = withContext(Dispatchers.IO) {
-        categories?.let { return@withContext it }
+    suspend fun loadCategories(again: Boolean = false): List<Category> = withContext(Dispatchers.IO) {
+        if (!again) categories?.let { return@withContext it }
         val list = (get(kind.categoriesAction) as? JsonArray).orEmpty().mapNotNull { e ->
             val o = e as? JsonObject ?: return@mapNotNull null
             val id = o["category_id"].str() ?: return@mapNotNull null
@@ -147,6 +147,9 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
     }
 
     fun cached(categoryId: String): List<Film>? = lists[categoryId]
+
+    /** Categories opened before are asked for again the next time (the server may show others now). */
+    fun forgetLists() = lists.clear()
 
     /**
      * One category's films. Read as a stream, keeping only what the screens need: a provider's category can

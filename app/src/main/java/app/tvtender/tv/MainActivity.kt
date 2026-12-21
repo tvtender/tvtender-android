@@ -46,6 +46,7 @@ import app.tvtender.tv.data.LoginStore
 import app.tvtender.tv.data.SetupResult
 import app.tvtender.tv.data.TvTenderServer
 import app.tvtender.tv.data.Xtream
+import app.tvtender.tv.data.waitCountingSleep
 import app.tvtender.tv.ui.HomeScreen
 import app.tvtender.tv.ui.FilmsScreen
 import app.tvtender.tv.ui.FilmDetailsScreen
@@ -60,6 +61,7 @@ import app.tvtender.tv.ui.SetupScreen
 import app.tvtender.tv.ui.TvButton
 import app.tvtender.tv.ui.TvTenderTheme
 import app.tvtender.tv.ui.tvPlayer
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -154,6 +156,16 @@ private fun ComponentActivity.takeTestLogin() {
 
 private const val BAD_CODE = "That code didn't work. Check it, or ask for a new one: codes work once and for 7 days."
 
+private const val REFUSED =
+    "TV Tender isn't accepting this TV's login right now. It keeps trying by itself.\nIf this doesn't go away, ask the person who runs TV Tender for you."
+
+/** How often a running app asks for the channel list again, and how soon after a try that failed. */
+private const val REFRESH_MS = 3 * 60 * 60_000L
+private const val RETRY_MS = 60_000L
+/** After a refused login: each try counts as a failed login, and older servers shut out the whole home after 20 in 15 minutes. */
+private const val REFUSED_RETRY_MS = 10 * 60_000L
+private const val UPDATE_CHECK_MS = 12 * 60 * 60_000L
+
 /** Everything this TV may watch, as the server sent it. */
 private data class Lineup(val categories: List<Category>, val channels: List<Channel>)
 
@@ -213,9 +225,16 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     // opens more than one stream (providers often allow only one or two at once).
     val player = remember { tvPlayer(context) }
     DisposableEffect(player) { onDispose { player.release() } }
-    // A newer app, checked once a start: offered in Settings, flagged in the home menu.
+    // A newer app, checked at start and twice a day: offered in Settings, flagged in the home menu.
     var update by remember { mutableStateOf<Updates.Available?>(null) }
-    LaunchedEffect(Unit) { update = Updates.check() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            Updates.check()?.let { update = it }
+            waitCountingSleep(UPDATE_CHECK_MS)
+        }
+    }
+    // Bumped each time a fresh channel list came in later on: movies, series and sports are asked for again too.
+    var refreshed by remember(login) { mutableStateOf(0) }
     LaunchedEffect(screen) { if (screen !is Screen.Playing && screen !is Screen.Home && screen !is Screen.FilmPlaying && screen !is Screen.EpisodePlaying) player.stop() }
     // Films: the menu offers them when the server sends this TV any film categories.
     val films = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it, dir = context.filesDir) } }
@@ -224,9 +243,9 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     var filmsKnown by remember(login) { mutableStateOf(false) }
     // Asked again until the server answers: one failed request at start-up (Wi-Fi not up yet, a slow server)
     // would otherwise hide Movies until the app is restarted.
-    LaunchedEffect(films) {
+    LaunchedEffect(films, refreshed) {
         retryUntilAnswered {
-            val r = runCatching { films?.loadCategories() }
+            val r = runCatching { films?.loadCategories(again = refreshed > 0) }
             hasFilms = r.getOrNull()?.isNotEmpty() == true
             filmsKnown = r.isSuccess
             r.isSuccess
@@ -236,9 +255,9 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     val showProgress = remember(login) { login?.let { app.tvtender.tv.data.SeriesProgressStore(context, it.username) } }
     var hasSeries by remember(login) { mutableStateOf(false) }
     var seriesKnown by remember(login) { mutableStateOf(false) }
-    LaunchedEffect(shows) {
+    LaunchedEffect(shows, refreshed) {
         retryUntilAnswered {
-            val r = runCatching { shows?.loadCategories() }
+            val r = runCatching { shows?.loadCategories(again = refreshed > 0) }
             hasSeries = r.getOrNull()?.isNotEmpty() == true
             seriesKnown = r.isSuccess
             r.isSuccess
@@ -247,7 +266,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     // Sports: the menu offers it when the server answers get_sports (0.9.4 and later). The answer is kept,
     // so the screen opens with it while a fresh one loads.
     var sports by remember(login) { mutableStateOf<app.tvtender.tv.data.Sports?>(null) }
-    LaunchedEffect(login) {
+    LaunchedEffect(login, refreshed) {
         val l = login ?: return@LaunchedEffect
         retryUntilAnswered {
             val r = runCatching { Xtream(l).sports(prefs?.sportsTeams) }
@@ -392,7 +411,9 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     }
 
     // Channel list for the saved login. The copy saved last time shows at once; a fresh one loads behind it
-    // and replaces it if anything changed (without one, the screen waits for it).
+    // and replaces it if anything changed (without one, the screen waits for it). Then again every few hours, so a
+    // TV that only ever sleeps still gets the changes made on the server. The login is kept whatever happens: only
+    // the viewer can clear it, with "Set up this TV again".
     LaunchedEffect(login, reload) {
         val l = login ?: return@LaunchedEffect
         val cache = LineupCache(context, l.username)
@@ -401,6 +422,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             val last = lineup.channels.firstOrNull { it.id == prefs?.lastChannel }
             return if (last != null && reload == 0 && resumeKey == null) playOwnGroup(lineup, last) else Screen.Home(lineup)
         }
+        var loadedOnce = false
         val saved = cache.read()?.let { (c, ch) -> Lineup(c, ch) }
         if (saved != null) {
             Speed.sinceStart("saved channels shown (${saved.channels.size})")
@@ -409,24 +431,46 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
         } else {
             screen = Screen.Loading
         }
-        try {
-            Speed.sinceStart("loading channels")
-            val (cats, chans) = Xtream(l).load()
-            Speed.sinceStart("channels loaded (${chans.size})")
-            val fresh = Lineup(cats, chans)
-            cache.write(cats, chans)
-            fullGuide?.start(chans.mapNotNull { it.epgId }.toSet())
-            if (saved == null) screen = first(fresh)
-            else if (fresh != saved) screen = screen.withLineup(fresh)
-        } catch (e: LoginRefused) {
-            store.clear()
-            login = null
-            setupError = "This TV's login no longer works. Ask the person who runs TV Tender for you for a new setup code."
-            screen = Screen.Setup
-        } catch (e: Exception) {
-            // With a saved list the TV carries on with it (the guide and channels still work if only the server is down).
-            if (saved == null) screen = Screen.Failed("Couldn't load the channels from ${l.server}. Check the TV's internet connection.")
-            else Speed.log("fresh channel list failed: ${e.javaClass.simpleName}; using the saved one")
+        while (true) {
+            val wait = try {
+                Speed.sinceStart("loading channels")
+                val (cats, chans) = Xtream(l).load()
+                Speed.sinceStart("channels loaded (${chans.size})")
+                val fresh = Lineup(cats, chans)
+                cache.write(cats, chans)
+                fullGuide?.start(chans.mapNotNull { it.epgId }.toSet())
+                val shown = screen.lineupOrNull()
+                if (shown == null) screen = first(fresh)
+                else if (fresh != shown) {
+                    screen = screen.withLineup(fresh)
+                    returnTo = returnTo?.withLineup(fresh)
+                    playerReturn = playerReturn?.withLineup(fresh)
+                }
+                if (loadedOnce) {
+                    // Not under someone browsing them.
+                    if (screen !is Screen.Films) films?.forgetLists()
+                    if (screen !is Screen.Series) shows?.forgetLists()
+                    refreshed++
+                }
+                loadedOnce = true
+                REFRESH_MS
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: LoginRefused) {
+                // At start-up nothing would play, so say so. Later on, leave the viewer be: the channel on screen
+                // may well carry on, and if not the player says so.
+                Speed.log("login refused")
+                if (!loadedOnce) screen = Screen.Failed(REFUSED)
+                REFUSED_RETRY_MS
+            } catch (e: Exception) {
+                // With a list the TV carries on with it (the guide and channels still work if only the server is down).
+                if (screen.lineupOrNull() == null) screen = Screen.Failed("Couldn't load the channels from ${l.server}. Check the TV's internet connection. It keeps trying by itself.")
+                else Speed.log("fresh channel list failed: ${e.javaClass.simpleName}; using the last one")
+                RETRY_MS
+            }
+            waitCountingSleep(wait)
+            // Not while another app is in front: straight after coming back instead.
+            lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
         }
     }
 
@@ -752,7 +796,13 @@ private fun Screen.withLineup(l: Lineup): Screen = when (this) {
     is Screen.Search -> copy(lineup = l)
     is Screen.Continue -> copy(lineup = l)
     is Screen.Sports -> copy(lineup = l)
-    else -> this
+    is Screen.Films -> copy(lineup = l)
+    is Screen.FilmPage -> copy(lineup = l)
+    is Screen.FilmPlaying -> copy(lineup = l)
+    is Screen.Series -> copy(lineup = l)
+    is Screen.SeriesPage -> copy(lineup = l)
+    is Screen.EpisodePlaying -> copy(lineup = l)
+    Screen.Setup, Screen.Loading, is Screen.Failed -> this
 }
 
 /** Plays [ch] with Up/Down moving through its own group. */
@@ -830,7 +880,7 @@ private fun Message(text: String, action: String? = null, onAction: () -> Unit =
     LaunchedEffect(action) { if (action != null) runCatching { first.requestFocus() } }
     Box(Modifier.fillMaxSize().background(Palette.bg), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Text(text, fontSize = 20.sp, color = Palette.text)
+            Text(text, fontSize = 20.sp, color = Palette.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             if (action != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvButton(action, onAction, androidx.compose.ui.Modifier.focusRequester(first))
                 if (second != null) TvButton(second, onSecond)
