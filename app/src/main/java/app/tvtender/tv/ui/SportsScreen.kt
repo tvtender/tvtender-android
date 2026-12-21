@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -768,6 +769,7 @@ private fun ChannelPicker(g: SportsGame, channels: List<Channel>, pick: Int, isF
             if (pick < first) list.scrollToItem(pick)
             else if (pick > first + PICKER_ROWS - 1) list.scrollToItem(pick - PICKER_ROWS + 1)
         }
+        Box {
         LazyColumn(state = list, userScrollEnabled = false, modifier = Modifier.heightIn(max = 44.dp * PICKER_ROWS)) {
             itemsIndexed(channels) { i, ch ->
                 val on = i == pick
@@ -783,6 +785,17 @@ private fun ChannelPicker(g: SportsGame, channels: List<Channel>, pick: Int, isF
                     if (isFav(ch)) Icon(Icons.Filled.Star, null, tint = Palette.amber, modifier = Modifier.size(15.dp))
                 }
             }
+        }
+        // More than fit: a thin scrollbar in the right margin shows there's more and where you are.
+        val n = channels.size
+        if (n > PICKER_ROWS) {
+            val track = 44.dp * PICKER_ROWS
+            val thumb = track * PICKER_ROWS / n
+            val top = (track - thumb) * (list.firstVisibleItemIndex.toFloat() / (n - PICKER_ROWS)).coerceIn(0f, 1f)
+            val bar = Modifier.align(Alignment.TopEnd).offset(x = 6.dp).width(3.dp)
+            Box(bar.height(track).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.12f)))
+            Box(bar.offset(y = top).height(thumb).clip(RoundedCornerShape(2.dp)).background(Palette.muted))
+        }
         }
     }
 }
