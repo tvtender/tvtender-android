@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -751,24 +752,36 @@ private fun Bases(bases: List<Boolean>, outs: Int) {
     }
 }
 
+/** Channel rows the "Watch on" picker shows at once; more scroll. */
+private const val PICKER_ROWS = 7
+
 @Composable
 private fun ChannelPicker(g: SportsGame, channels: List<Channel>, pick: Int, isFav: (Channel) -> Boolean, modifier: Modifier) {
     val shape = RoundedCornerShape(8.dp)
     Column(modifier.width(380.dp).clip(shape).background(Palette.panel).border(1.dp, Palette.border, shape).padding(vertical = 12.dp, horizontal = 8.dp)) {
         Text("WATCH ON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, color = Palette.muted, modifier = Modifier.padding(horizontal = 12.dp))
         Text(g.name, fontSize = 15.sp, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp))
-        channels.forEachIndexed { i, ch ->
-            val on = i == pick
-            val fg = if (on) Palette.onHighlight else Palette.text
-            Row(
-                Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(4.dp)).background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("${ch.number}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = fg, modifier = Modifier.width(52.dp))
-                ChannelLogo(ch, Modifier.size(width = 40.dp, height = 26.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(ch.name, fontSize = 15.sp, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (isFav(ch)) Icon(Icons.Filled.Star, null, tint = Palette.amber, modifier = Modifier.size(15.dp))
+        // A game can be on more channels than fit on screen: scroll so the highlighted one stays in view.
+        val list = rememberLazyListState()
+        LaunchedEffect(pick) {
+            val first = list.firstVisibleItemIndex
+            if (pick < first) list.scrollToItem(pick)
+            else if (pick > first + PICKER_ROWS - 1) list.scrollToItem(pick - PICKER_ROWS + 1)
+        }
+        LazyColumn(state = list, userScrollEnabled = false, modifier = Modifier.heightIn(max = 44.dp * PICKER_ROWS)) {
+            itemsIndexed(channels) { i, ch ->
+                val on = i == pick
+                val fg = if (on) Palette.onHighlight else Palette.text
+                Row(
+                    Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(4.dp)).background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("${ch.number}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = fg, modifier = Modifier.width(52.dp))
+                    ChannelLogo(ch, Modifier.size(width = 40.dp, height = 26.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(ch.name, fontSize = 15.sp, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (isFav(ch)) Icon(Icons.Filled.Star, null, tint = Palette.amber, modifier = Modifier.size(15.dp))
+                }
             }
         }
     }
