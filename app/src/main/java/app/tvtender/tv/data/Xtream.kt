@@ -86,6 +86,17 @@ class Xtream(private val login: SavedLogin) {
     /** Every team this TV can pick as a favorite, and the household's picks; null when the server is too old. */
     suspend fun sportsTeams(): TeamChoices? = withContext(Dispatchers.IO) { Sports.parseChoices(api("get_sports_teams")) }
 
+    /** Tells TV Tender that a channel won't play, or that things play again (see TroubleReports); servers before 0.9.11 ignore it. */
+    suspend fun report(streamId: Int, event: String, reason: String?, sinceSecs: Long) = withContext(Dispatchers.IO) {
+        api("report", buildMap {
+            put("stream_id", streamId.toString())
+            put("event", event)
+            if (reason != null) put("reason", reason)
+            if (sinceSecs > 0) put("since", sinceSecs.toString())
+        })
+        Unit
+    }
+
     /** Where the player opens a channel; TV Tender redirects it to the provider. */
     fun streamUrl(channel: Channel): String = "${login.server}/live/${login.username}/${login.password}/${channel.id}.ts"
 

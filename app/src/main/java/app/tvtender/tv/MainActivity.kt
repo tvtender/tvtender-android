@@ -216,6 +216,15 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     val prefs = remember(login) { login?.let { TvPrefs(context, it.username) } }
     var favourites by remember(login) { mutableStateOf(prefs?.favourites ?: emptySet()) }
     val guide = remember(login) { login?.let { GuideCache(context, Xtream(it), scope) } }
+    val reports = remember(login) {
+        login?.let { l ->
+            val x = Xtream(l)
+            app.tvtender.tv.data.TroubleReports(android.os.SystemClock::elapsedRealtime) { id, event, reason, since ->
+                Speed.log("report: $event ${reason.orEmpty()}")
+                scope.launch { runCatching { x.report(id, event, reason, since) } }
+            }
+        }
+    }
     val fullGuide = remember(login) { login?.let { FullGuide(context, it, scope) } }
     DisposableEffect(fullGuide) { onDispose { fullGuide?.stop() } }
     // Now/next from the full guide once it has loaded; until then a request per channel on screen.
@@ -753,6 +762,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                 allChannels = s.lineup.channels,
                 onOtherChannel = { ch -> screen = playOwnGroup(s.lineup, ch).let { p -> if (s.back != null) (p as Screen.Playing).copy(back = s.back) else p } },
                 onBack = s.back?.let { b -> { _ -> screen = b.withLineup(s.lineup) } },
+                reports = reports,
             )
         }
     }

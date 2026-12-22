@@ -105,6 +105,7 @@ fun PlayerScreen(
     onOtherChannel: (Channel) -> Unit = {},
     /** Back, when the player was opened from somewhere other than the guide (Sports); else Back opens the guide. */
     onBack: ((Channel) -> Unit)? = null,
+    reports: app.tvtender.tv.data.TroubleReports? = null,
 ) {
     var index by remember { mutableIntStateOf(channels.indexOf(start).coerceAtLeast(0)) }
     var previous by remember { mutableIntStateOf(-1) }
@@ -122,6 +123,23 @@ fun PlayerScreen(
     // Starts the channel and keeps it going: retries, frozen streams, lost internet, the Home button.
     val playback = keepPlaying(player, streamUrl(channel))
     val error = troubleText(playback, channel.name)
+    // The person who runs TV Tender hears about channels that won't play.
+    if (reports != null) {
+        val current by androidx.compose.runtime.rememberUpdatedState(channel.id to playback)
+        val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(reports) {
+            while (true) {
+                val (id, p) = current
+                // Offline is the TV's own trouble: neither playing nor the channel's fault.
+                // Nor is anything news while another app is in front: the stream is closed then.
+                val shown = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                if (shown && p.trouble != Trouble.Offline) reports.update(id, p.trouble?.reportAs, p.failures, playing = p.trouble == null && !p.loading)
+                delay(1_000)
+            }
+        }
+        androidx.compose.runtime.DisposableEffect(reports) { onDispose { reports.leave() } }
+        androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { reports.leave() }
+    }
     LaunchedEffect(banner, channel.id) { delay(4000); banner = -1 }
 
     val view = androidx.compose.ui.platform.LocalView.current

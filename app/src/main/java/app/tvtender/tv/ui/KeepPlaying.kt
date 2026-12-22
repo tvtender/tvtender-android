@@ -25,7 +25,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
 
 /** Why the channel on screen isn't playing. */
-enum class Trouble { Offline, Refused, NotResponding, Stopped, CantPlay }
+enum class Trouble(
+    /** What TV Tender calls it in a report; null isn't reported (the TV has no internet to send it over). */
+    val reportAs: String?,
+) { Offline(null), Refused("refused"), NotResponding("no_answer"), Stopped("stopped"), CantPlay("cant_play") }
 
 /**
  * What [keepPlaying] reports: the trouble, if any, how many tries in a row have failed, and whether the
