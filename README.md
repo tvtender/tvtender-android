@@ -5,7 +5,9 @@ subscriptions you already pay for. It's a simple live TV player for Android TV a
 made for people who shouldn't have to touch a settings menu: it gets its channels, groups and guide from
 your TV Tender server, and when you change something there, the TV follows.
 
-Website: **[tvtender.app](https://tvtender.app)**
+![The TV guide, with a preview of the channel being watched](docs/guide.webp)
+
+Website: **[tvtender.app/players](https://tvtender.app/players/)** · Questions and ideas: **[r/tvtender](https://www.reddit.com/r/tvtender/)**
 
 > [!NOTE]
 > **The app does nothing on its own: it needs a running [TV Tender](https://github.com/tvtender/tvtender) server**
