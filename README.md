@@ -1,15 +1,16 @@
 # TV Tender Player
 
 TV Tender Player is the TV app for [TV Tender](https://github.com/tvtender/tvtender), the self-hosted manager for IPTV
-subscriptions you already pay for. It's a simple live TV player for Android TV, Google TV and Fire TV,
+subscriptions you already pay for. It's a simple live TV player for Android TV and Google TV,
 made for people who shouldn't have to touch a settings menu: it gets its channels, groups and guide from
 your TV Tender server, and when you change something there, the TV follows.
 
 Website: **[tvtender.app](https://tvtender.app)**
 
 > [!NOTE]
-> The app needs TV Tender 0.9.0 or later, with **Settings → TV Tender apps** turned on. Older servers
-> work with any Xtream Codes player (TiviMate, IPTV Smarters…) and the login TV Tender gives each TV.
+> **The app does nothing on its own: it needs a running [TV Tender](https://github.com/tvtender/tvtender) server**
+> (0.9.0 or later, 0.9.11 for everything), with **Settings → TV Tender apps** turned on. And you don't need this app to
+> use TV Tender: it works with TiviMate, IPTV Smarters and any other Xtream Codes player too.
 
 > [!IMPORTANT]
 > **TV Tender does not host, provide, sell or link to any IPTV service, channels, streams or content.**
@@ -29,6 +30,8 @@ Website: **[tvtender.app](https://tvtender.app)**
 - **Keeps playing.** Reconnects by itself after a dropped stream or lost internet.
 - **Movies & series** from the provider when the server has them turned on, with Continue watching
   (also on the Google TV home screen).
+- **Sports**: your teams' games, live scores and the channels showing them.
+- **Says when a channel won't play**, so the person who runs TV Tender knows before you call.
 - **Opens when the TV turns on** (optional, in Settings).
 - **Updates itself.** Settings offers new versions from this repo's releases; the TV asks to confirm.
 
@@ -36,9 +39,11 @@ Video goes straight from the provider to the TV: TV Tender only tells the app wh
 
 ## Install
 
-Download the `.apk` from the [latest release](https://github.com/tvtender/tvtender-android/releases/latest)
-and install it on the TV box, for example with the [Downloader](https://www.aftvnews.com/downloader/) app
-or `adb install`. It runs on Android 7 and later.
+On the TV, install the app [Downloader](https://www.aftvnews.com/downloader/) from the app store, open it and enter
+**6976989**. Allow the install when the TV asks.
+
+Or download the `.apk` from the [latest release](https://github.com/tvtender/tvtender-android/releases/latest) and
+install it yourself, for example with `adb install`. It runs on Android 7 and later.
 
 Once it's installed, later versions show up in the app's Settings.
 

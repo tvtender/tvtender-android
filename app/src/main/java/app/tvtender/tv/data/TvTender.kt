@@ -63,6 +63,20 @@ sealed interface SetupResult {
     data object NotFound : SetupResult
 }
 
+/** The server's version, and the oldest version of this app it works well with ([playerMin], from 0.9.12 on). */
+data class ServerVersions(val version: String, val playerMin: String?) {
+    /** This app misses things the server counts on. */
+    fun appTooOld(app: String): Boolean = playerMin != null && Updates.versionCode(playerMin) >= 0 && Updates.versionCode(app) < Updates.versionCode(playerMin)
+
+    /** The server misses things this app offers. */
+    fun serverTooOld(): Boolean = Updates.versionCode(version) >= 0 && Updates.versionCode(version) < Updates.versionCode(SERVER_MIN)
+
+    companion object {
+        /** The oldest server with everything this app uses. Raise it with the app's use of something new. */
+        const val SERVER_MIN = "0.9.11"
+    }
+}
+
 object TvTenderServer {
     /**
      * What the person typed, as addresses to try. "tv.example.com" tries https first, then http;
@@ -98,6 +112,17 @@ object TvTenderServer {
             }
         }
         SetupResult.NotFound
+    }
+
+    /** What the server says about itself, to tell whether it and this app are too old for each other; null when it doesn't. */
+    suspend fun versions(server: String): ServerVersions? = withContext(Dispatchers.IO) {
+        runCatching {
+            http.newCall(Request.Builder().url("$server/api/health").build()).execute().use { res ->
+                val obj = json.parseToJsonElement(res.body?.string().orEmpty()) as? JsonObject ?: return@use null
+                if (obj["app"]?.jsonPrimitive?.content != "tvtender") return@use null
+                ServerVersions(obj["version"]?.jsonPrimitive?.content ?: return@use null, obj["playerMin"]?.jsonPrimitive?.content)
+            }
+        }.getOrNull()
     }
 
     /** "TV Tender, version x" if a TV Tender server with TV Tender apps on answers at [base], else null. */

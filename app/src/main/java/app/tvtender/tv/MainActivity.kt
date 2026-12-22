@@ -87,6 +87,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             TvTenderTheme {
                 when (screen) {
+                    // The version notices: `--es server 0.9.2` (an old server) or `--es playerMin 9.0.0` (this app is too old).
+                    "settings-versions" -> SettingsScreen(
+                        "Living room", "tv.example.com", appVersion(this), startCategory = "about",
+                        update = intent.getStringExtra("playerMin")?.let { Updates.Available(it, "", "") },
+                        versions = app.tvtender.tv.data.ServerVersions(intent.getStringExtra("server") ?: "1.0.0", intent.getStringExtra("playerMin")),
+                    )
                     "settings", "settings-confirm", "settings-update" ->
                         SettingsScreen(
                             "Living room", "tv.example.com", appVersion(this), confirming = screen == "settings-confirm",
@@ -242,9 +248,12 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             waitCountingSleep(UPDATE_CHECK_MS)
         }
     }
+    // Whether the server and this app are too old for each other (Settings → About); asked again with the channels.
+    var serverVersions by remember(login) { mutableStateOf<app.tvtender.tv.data.ServerVersions?>(null) }
     // Bumped each time a fresh channel list came in later on: movies, series and sports are asked for again too.
     var refreshed by remember(login) { mutableStateOf(0) }
     LaunchedEffect(screen) { if (screen !is Screen.Playing && screen !is Screen.Home && screen !is Screen.FilmPlaying && screen !is Screen.EpisodePlaying) player.stop() }
+    LaunchedEffect(login, refreshed) { login?.let { l -> TvTenderServer.versions(l.server)?.let { serverVersions = it } } }
     // Films: the menu offers them when the server sends this TV any film categories.
     val films = remember(login) { login?.let { app.tvtender.tv.data.FilmLibrary(it, dir = context.filesDir) } }
     val filmProgress = remember(login) { login?.let { app.tvtender.tv.data.FilmProgressStore(context, it.username) } }
@@ -570,7 +579,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                         else r.add(app.tvtender.tv.data.Reminder(ch.id, p.title, p.startMs, p.endMs, p.subTitle, p.flags))
                     }
                 },
-                updateAvailable = update != null,
+                updateAvailable = update != null || serverVersions?.appTooOld(app.tvtender.tv.BuildConfig.VERSION_NAME) == true,
                 hasFilms = hasFilms,
                 onFilms = { screen = Screen.Films(s.lineup) },
                 hasSeries = hasSeries,
@@ -714,6 +723,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                     },
                     onBack = { screen = s.back?.withLineup(s.lineup) ?: Screen.Home(s.lineup, panel = Panel.Menu) },
                     update = update,
+                    versions = serverVersions,
                     startCategory = s.start,
                     sports = if (sports == null) null else app.tvtender.tv.ui.SportsPicker(
                         load = { Xtream(l).sportsTeams() },

@@ -94,6 +94,7 @@ fun SettingsScreen(
     update: Updates.Available? = null,
     startCategory: String? = null,
     sports: SportsPicker? = null,
+    versions: app.tvtender.tv.data.ServerVersions? = null,
 ) {
     val cats = Category.entries.filter { it != Category.Sports || sports != null }
     val opensOnAbout = update != null || confirming
@@ -169,7 +170,7 @@ fun SettingsScreen(
                 Category.Guide -> GuideNamesSection(paneFocus)
                 Category.Sports -> sports?.let { SportsSection(it, paneFocus, inPane) { inPane = false } }
                 Category.Appearance -> AppearanceSection(paneFocus)
-                Category.About -> AboutSection(tvName, server, version, update, confirm, { confirm = it }, onSetUpAgain, paneFocus)
+                Category.About -> AboutSection(tvName, server, version, update, versions, confirm, { confirm = it }, onSetUpAgain, paneFocus)
             }
         }
     }
@@ -182,6 +183,7 @@ private fun AboutSection(
     server: String,
     version: String,
     update: Updates.Available?,
+    versions: app.tvtender.tv.data.ServerVersions?,
     confirm: Boolean,
     setConfirm: (Boolean) -> Unit,
     onSetUpAgain: () -> Unit,
@@ -189,11 +191,30 @@ private fun AboutSection(
 ) {
     Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
         Row_("Name", tvName)
-        Row_("Server", server)
+        Row_("Server", server + versions?.let { "  ·  TV Tender ${it.version}" }.orEmpty())
         Row_("App version", version)
     }
-    if (update != null && !confirm) {
+    val tooOld = versions?.appTooOld(app.tvtender.tv.BuildConfig.VERSION_NAME) == true
+    if (!confirm && tooOld) {
         Spacer(Modifier.height(24.dp))
+        Text("This app is too old for your TV Tender", fontSize = 18.sp, color = Palette.amber)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Some things may not work until it's updated." + if (update == null) " The update shows up here once this TV can reach it." else "",
+            fontSize = 14.sp, color = Palette.muted,
+        )
+    } else if (!confirm && versions?.serverTooOld() == true) {
+        // Nothing the viewer can do, so only here, and quietly.
+        Spacer(Modifier.height(24.dp))
+        Text("Your TV Tender server is older than this app", fontSize = 18.sp, color = Palette.text)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "TV works as usual, but some newer things in this app need TV Tender ${app.tvtender.tv.data.ServerVersions.SERVER_MIN} or later. The person who runs it can update it.",
+            fontSize = 14.sp, color = Palette.muted, modifier = Modifier.widthIn(max = 640.dp),
+        )
+    }
+    if (update != null && !confirm) {
+        Spacer(Modifier.height(if (tooOld) 14.dp else 24.dp))
         UpdateSection(update, focus)
     }
     Spacer(Modifier.height(28.dp))

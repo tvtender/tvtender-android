@@ -18,14 +18,14 @@ object SportsDemo {
                     Leader("NY", "PTS", "J. Brunson", "31", "https://a.espncdn.com/i/headshots/nba/players/full/3934672.png"),
                     Leader("WSH", "PTS", "J. Poole", "24", "https://a.espncdn.com/i/headshots/nba/players/full/4277956.png"),
                 ),
-                null, listOf(GameChannel(8, "Sports Central", false), GameChannel(4, "FOX 11", false)),
+                null, listOf(GameChannel(8, "Sports Central", false), GameChannel(4, "North 4", false)),
             ),
             SportsGame(
                 "NHL-2", "NHL", "NHL", "Detroit Red Wings at Philadelphia Flyers", now - 95 * MIN, true, "3rd 4:55", listOf("NBCSP"),
                 listOf(t("nhl", "det", "Red Wings", "Detroit", "3", "ce1126", "18-12-3"), t("nhl", "phi", "Flyers", "Philadelphia", "3", "fa4616", "13-17-4")),
                 "Wells Fargo Center", null,
                 listOf(Leader("PHI", "G", "T. Konecny", "2", "https://a.espncdn.com/i/headshots/nhl/players/full/3900169.png")),
-                null, listOf(GameChannel(2, "NBC 4", false)),
+                null, listOf(GameChannel(2, "Harbor TV", false)),
             ),
             SportsGame(
                 "NCAAF-3", "NCAAF", "College football", "UConn Huskies at Florida Atlantic Owls", now - 70 * MIN, true, "3rd 10:22", listOf("ESPNU"),
@@ -33,7 +33,7 @@ object SportsDemo {
                 "FAU Stadium", "Boca Raton Bowl",
                 listOf(Leader("CONN", "PYDS", "J. Fagnano", "212 YDS, 2 TD", null)),
                 Situation(down = "3rd & 4 at FAU 18", possession = "CONN", redZone = true, lastPlay = "Fagnano pass to Marshall for 9 yards"),
-                listOf(GameChannel(3, "CBS 2", false)),
+                listOf(GameChannel(3, "River City", false)),
             ),
             SportsGame(
                 "MLB-4", "MLB", "MLB", "New York Yankees at Boston Red Sox", now - 150 * MIN, true, "Bot 7th", listOf("YES"),
@@ -47,14 +47,14 @@ object SportsDemo {
                 listOf(t("ncaa", "153", "Tar Heels", "North Carolina", color = "7bafd4", record = "9-2", rank = 11, abbr = "UNC"), t("ncaa", "96", "Wildcats", "Kentucky", color = "0033a0", record = "8-3", rank = 4, abbr = "UK")),
                 "Madison Square Garden", "CBS Sports Classic",
                 listOf(Leader("UK", "PTS", "O. Robinson", "17.4", null), Leader("UNC", "PTS", "S. Lubin", "15.9", null)),
-                null, listOf(GameChannel(3, "CBS 2", false)),
+                null, listOf(GameChannel(3, "River City", false)),
             ),
             SportsGame(
                 "NFL-6", "NFL", "NFL", "Seattle Seahawks at Philadelphia Eagles", now + 21 * 60 * MIN, false, "", listOf("FOX"),
                 listOf(t("nfl", "sea", "Seahawks", "Seattle", color = "002a5c", record = "8-5"), t("nfl", "phi", "Eagles", "Philadelphia", color = "06424d", record = "4-9")),
                 "Lincoln Financial Field", null,
                 listOf(Leader("SEA", "PYDS", "S. Darnold", "2060 YDS, 17 TD", "https://a.espncdn.com/i/headshots/nfl/players/full/3912547.png")),
-                null, listOf(GameChannel(4, "FOX 11", false)),
+                null, listOf(GameChannel(4, "North 4", false)),
             ),
             SportsGame(
                 "NBA-7", "NBA", "NBA", "Portland Trail Blazers at Charlotte Hornets", now + 22 * 60 * MIN, false, "", listOf("KUNP"),
