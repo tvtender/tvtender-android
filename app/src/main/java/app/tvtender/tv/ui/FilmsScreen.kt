@@ -352,6 +352,7 @@ private fun FilmHeadline(film: Film?, info: FilmInfo?) {
 
 internal fun metaLine(film: Film, info: FilmInfo?, episodes: String? = null): String = listOfNotNull(
     info?.year ?: film.year,
+    film.note,
     info?.durationSecs?.takeIf { it > 0 }?.let { lengthText(it) },
     info?.seasons?.takeIf { it > 0 }?.let { if (it == 1) "1 season" else "$it seasons" },
     episodes,

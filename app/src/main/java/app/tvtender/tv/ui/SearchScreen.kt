@@ -249,7 +249,7 @@ fun SearchScreen(
                                     Column(Modifier.weight(1f)) {
                                         Text(hit.film.name, fontSize = 16.sp, color = onFocus(focus), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            listOfNotNull(if (hit.series) "Series" else "Movie", hit.film.year).joinToString("  ·  "),
+                                            listOfNotNull(if (hit.series) "Series" else "Movie", hit.film.year, hit.film.note).joinToString("  ·  "),
                                             fontSize = 12.sp, color = onFocus(focus, Palette.dim), maxLines = 1,
                                         )
                                     }

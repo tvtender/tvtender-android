@@ -32,7 +32,12 @@ data class Film(
     val categoryId: String = "",
     /** When the provider added it (seconds since 1970), for "Recently added"; 0 when it doesn't say. */
     val added: Long = 0,
+    /** What its name said besides: the country and 4K, for the details line ("US  ·  4K"). */
+    val note: String? = null,
 )
+
+/** A film saved by an earlier version, with its name tidied the way it is now. */
+private fun Film.tidied(): Film = Titles.parts(name).let { copy(name = it.name, year = year ?: it.year, note = note ?: it.note) }
 
 /** The orders a category's posters can be shown in. Default is the provider's own order. */
 enum class FilmSort(val label: String) {
@@ -183,7 +188,7 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
         everything?.let { return@withContext it }
         allLock.withLock {
             everything?.let { return@withLock it }
-            val saved = allFile?.takeIf { it.exists() }?.let { f -> runCatching { json.decodeFromString<List<Film>>(f.readText()) }.getOrNull() }
+            val saved = allFile?.takeIf { it.exists() }?.let { f -> runCatching { json.decodeFromString<List<Film>>(f.readText()).map { it.tidied() } }.getOrNull() }
             saved?.also { everything = it } ?: download()
         }
     }
@@ -196,7 +201,7 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
         allLock.withLock {
             val f = allFile
             if (f != null && f.exists() && System.currentTimeMillis() - f.lastModified() < maxAgeMs) {
-                if (everything == null) everything = runCatching { json.decodeFromString<List<Film>>(f.readText()) }.getOrNull()
+                if (everything == null) everything = runCatching { json.decodeFromString<List<Film>>(f.readText()).map { it.tidied() } }.getOrNull()
                 if (everything != null) return@withLock
             }
             download()
@@ -262,8 +267,8 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
             }
         }
         r.endObject()
-        val (clean, nameYear) = Titles.clean(name)
-        return id?.let { Film(it, clean, poster, rating.cleanRating(), year?.takeIf { it.isNotBlank() } ?: nameYear, ext, category.orEmpty(), added) }
+        val t = Titles.parts(name)
+        return id?.let { Film(it, t.name, poster, rating.cleanRating(), year?.takeIf { it.isNotBlank() } ?: t.year, ext, category.orEmpty(), added, t.note) }
     }
 
     /** The details page's information, or null when the server has none (a hidden or removed film). */
@@ -416,7 +421,7 @@ class FilmProgressStore(context: Context, username: String) : VodShelf {
     /** Newest first. */
     // Names saved before titles were tidied are tidied here too.
     override fun continueWatching(): List<FilmProgress> =
-        all().values.sortedByDescending { it.at }.map { it.copy(film = it.film.copy(name = Titles.clean(it.film.name).first)) }
+        all().values.sortedByDescending { it.at }.map { it.copy(film = it.film.tidied()) }
 
     fun save(film: Film, positionMs: Long, durationMs: Long) {
         val map = all().toMutableMap()
@@ -458,12 +463,12 @@ class SeriesProgressStore(context: Context, username: String) : VodShelf {
 
     /** The series, newest first; a part-watched episode's progress shows on the series' poster. */
     override fun continueWatching(): List<FilmProgress> = all().sortedByDescending { it.at }.mapNotNull { p ->
-        p.series?.let { s -> p.copy(film = s.copy(name = Titles.clean(s.name).first), positionMs = if (p.finished) 0 else p.positionMs) }
+        p.series?.let { s -> p.copy(film = s.tidied(), positionMs = if (p.finished) 0 else p.positionMs) }
     }
 
     /** Each series' record as saved, newest first: [FilmProgress.film] is the episode, [FilmProgress.series] the series. */
     fun records(): List<FilmProgress> = all().sortedByDescending { it.at }.mapNotNull { p ->
-        p.series?.let { s -> p.copy(series = s.copy(name = Titles.clean(s.name).first)) }
+        p.series?.let { s -> p.copy(series = s.tidied()) }
     }
 
     /** Remove from Continue watching: the series' record goes (its watched episodes keep their ticks). */
