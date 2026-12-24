@@ -1,6 +1,6 @@
 name: Build
 
-# Every push and pull request: the app still builds. Release builds and signing are in release.yml.
+# Every push and pull request: the tests pass and the app still builds. Release builds and signing are in release.yml.
 on:
   push:
     branches: [main]
@@ -19,5 +19,5 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew assembleDebug --no-daemon
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - run: ./gradlew testDebugUnitTest assembleDebug --no-daemon

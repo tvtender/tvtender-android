@@ -104,7 +104,7 @@ data class Sports(val nowMs: Long, val failed: List<String>, val teams: List<Tea
                 nowMs = o.long("now") ?: System.currentTimeMillis(),
                 failed = o.arr("failed").mapNotNull { (it as? JsonObject)?.str("name") },
                 teams = o.arr("teams").mapNotNull { (it as? JsonObject)?.let(::card) },
-                games = o.arr("games").mapNotNull { (it as? JsonObject)?.let(::game) },
+                games = o.arr("games").mapNotNull { (it as? JsonObject)?.let(::game) }.distinctBy { it.id },
             )
         }
 

@@ -109,6 +109,7 @@ fun SeriesScreen(
         Modifier.fillMaxSize().background(Palette.bg).focusRequester(focus)
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                if (e.isHeldOk()) return@onKeyEvent true
                 val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                 when (area) {
                     SeriesArea.Play -> when {

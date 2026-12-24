@@ -150,7 +150,9 @@ fun keepPlaying(player: ExoPlayer, url: String): PlaybackState {
             val state = player.playbackState
             if (state == Player.STATE_READY) everReady = true
             val pos = player.currentPosition
-            val stuck = !inBackground && trouble == null && player.playWhenReady && when (state) {
+            // Also while there's trouble: a new try can connect and then never get anywhere. (Between tries the
+            // player is idle, so the wait for the next one doesn't count.)
+            val stuck = !inBackground && player.playWhenReady && when (state) {
                 Player.STATE_BUFFERING -> true
                 Player.STATE_READY -> pos == lastPos
                 else -> false

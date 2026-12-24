@@ -214,6 +214,7 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
 
     private fun stream(extra: Map<String, String>, categoryId: String?): List<Film> {
         val out = ArrayList<Film>()
+        val seen = HashSet<Int>() // some providers list a title twice; the posters need each one once
         listHttp.newCall(Request.Builder().url(url(kind.listAction, extra)).build()).execute().use { res ->
             if (res.code == 401 || res.code == 403) throw LoginRefused()
             if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
@@ -223,7 +224,7 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
                 r.beginArray()
                 while (r.hasNext()) {
                     if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); continue }
-                    readFilm(r, categoryId)?.let(out::add)
+                    readFilm(r, categoryId)?.let { if (seen.add(it.id)) out.add(it) }
                 }
                 r.endArray()
             }

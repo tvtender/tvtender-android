@@ -79,15 +79,24 @@ data class ServerVersions(val version: String, val playerMin: String?) {
 
 object TvTenderServer {
     /**
-     * What the person typed, as addresses to try. "tv.example.com" tries https first, then http;
-     * a home-network address like "192.168.1.10:3100" tries http first. A typed http:// or https:// is kept.
+     * What the person typed, as addresses to try. A name on the internet ("tv.example.com") is only tried over
+     * https, so a hiccup never sends the setup code and login across the internet unprotected. A home address
+     * ("192.168.1.10:3100", "mediabox", "nas.local") tries http first, and one with a port ("example.com:3100")
+     * https first, then http. A typed http:// or https:// is kept.
      */
     fun candidates(typed: String): List<String> {
         val a = typed.trim().trimEnd('/')
         if (a.isEmpty()) return emptyList()
         if (a.startsWith("http://", true) || a.startsWith("https://", true)) return listOf(a)
-        val local = Regex("""^(\d{1,3}\.){3}\d{1,3}(:\d+)?$""").matches(a) || a.startsWith("localhost")
-        return if (local) listOf("http://$a", "https://$a") else listOf("https://$a", "http://$a")
+        val authority = a.substringBefore('/')
+        val host = authority.substringBefore(':').lowercase()
+        val home = Regex("""^(\d{1,3}\.){3}\d{1,3}$""").matches(host) || '.' !in host ||
+            listOf(".local", ".lan", ".home", ".internal", ".home.arpa").any(host::endsWith)
+        return when {
+            home -> listOf("http://$a", "https://$a")
+            ':' in authority -> listOf("https://$a", "http://$a")
+            else -> listOf("https://$a")
+        }
     }
 
     /** Swaps a setup code for this TV's player login. */

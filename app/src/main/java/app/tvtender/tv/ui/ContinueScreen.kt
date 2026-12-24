@@ -121,6 +121,7 @@ fun ContinueScreen(
     // The options for the title OK was held on.
     var options by remember { mutableStateOf<ContinueItem?>(null) }
     var optPick by remember { mutableIntStateOf(0) }
+    var okDown by remember { mutableStateOf(false) } // OK went down here (not the press in the menu that opened this)
     var held by remember { mutableStateOf(false) }
     fun optionsFor(c: ContinueItem): List<Option> {
         val pos = clockText(c.progress.positionMs)
@@ -159,12 +160,16 @@ fun ContinueScreen(
                 // OK: a short press acts when it's let go; held, it opens the options (like the guide's favourites).
                 if (ok) {
                     if (e.type == KeyEventType.KeyDown) {
-                        if (e.nativeKeyEvent.repeatCount > 0 && !held && options == null) {
+                        if (e.nativeKeyEvent.repeatCount == 0) okDown = true
+                        else if (okDown && !held && options == null) {
                             held = true
                             focused?.let { options = it; optPick = 0 }
                         }
                     } else if (e.type == KeyEventType.KeyUp) {
+                        val mine = okDown
+                        okDown = false
                         when {
+                            !mine -> {}
                             held -> held = false
                             options != null -> opts.getOrNull(optPick)?.action?.invoke()
                             else -> focused?.let(onResume)

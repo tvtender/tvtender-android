@@ -58,7 +58,7 @@ class Xtream(private val login: SavedLogin) {
                 logo = s["stream_icon"]?.str()?.takeIf { it.startsWith("http") },
                 epgId = s["epg_channel_id"]?.str()?.takeIf { it.isNotBlank() },
             )
-        }
+        }.distinctBy { it.id }
         val counts = channels.groupingBy { it.categoryId }.eachCount()
         val categories = cats.mapNotNull { c ->
             val id = c["category_id"]?.str() ?: return@mapNotNull null

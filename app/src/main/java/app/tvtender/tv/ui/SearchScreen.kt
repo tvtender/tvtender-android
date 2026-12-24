@@ -311,7 +311,7 @@ private fun search(query: String, channels: List<Channel>, programmes: (Channel)
     // Programmes still to come or on now, soonest first. Two letters at least: one matches almost everything.
     val shows = if (q.length < 2) emptyList() else channels.asSequence()
         // The episode line too: a game's teams are often only there ("NBA Basketball" / "Lakers at Celtics").
-        .flatMap { ch -> programmes(ch).asSequence().filter { it.endMs > now && (plain(it.title).contains(q) || plain(it.subTitle).contains(q)) }.map { ch to it } }
+        .flatMap { ch -> programmes(ch).asSequence().filter { it.endMs > now && (plain(it.title).contains(q) || plain(it.subTitle).contains(q)) }.distinctBy { it.startMs }.map { ch to it } }
         .sortedBy { it.second.startMs }
         .take(MAX_RESULTS)
         .toList()

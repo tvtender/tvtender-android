@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.input.key.Key
@@ -82,8 +83,12 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.TEST_LOGIN) takeTestLogin()
         app.tvtender.tv.data.GuideLook.load(this)
         app.tvtender.tv.data.AppTheme.load(this)
-        val screen = intent.getStringExtra("screen")
-        resume.value = intent.getStringExtra(app.tvtender.tv.data.WatchNext.EXTRA)
+        // Debug and test builds only: any app on the TV could send that command.
+        val screen = if (BuildConfig.DEBUG || BuildConfig.TEST_LOGIN) intent.getStringExtra("screen") else null
+        // Only when the TV's home screen has just asked for it: Android hands the same command over again when it
+        // restarts the app or opens it from the recent apps.
+        val again = savedInstanceState != null || intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        resume.value = if (again) null else intent.getStringExtra(app.tvtender.tv.data.WatchNext.EXTRA)
         setContent {
             TvTenderTheme {
                 when (screen) {
@@ -264,8 +269,8 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     LaunchedEffect(films, refreshed) {
         retryUntilAnswered {
             val r = runCatching { films?.loadCategories(again = refreshed > 0) }
-            hasFilms = r.getOrNull()?.isNotEmpty() == true
-            filmsKnown = r.isSuccess
+            // A failed refresh leaves the menu as it was.
+            r.onSuccess { hasFilms = it?.isNotEmpty() == true; filmsKnown = true }
             r.isSuccess
         }
     }
@@ -276,8 +281,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     LaunchedEffect(shows, refreshed) {
         retryUntilAnswered {
             val r = runCatching { shows?.loadCategories(again = refreshed > 0) }
-            hasSeries = r.getOrNull()?.isNotEmpty() == true
-            seriesKnown = r.isSuccess
+            r.onSuccess { hasSeries = it?.isNotEmpty() == true; seriesKnown = true }
             r.isSuccess
         }
     }
@@ -900,7 +904,7 @@ private fun Message(text: String, action: String? = null, onAction: () -> Unit =
     LaunchedEffect(action) { if (action != null) runCatching { first.requestFocus() } }
     Box(Modifier.fillMaxSize().background(Palette.bg), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Text(text, fontSize = 20.sp, color = Palette.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(text, fontSize = 20.sp, color = Palette.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.widthIn(max = 640.dp))
             if (action != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvButton(action, onAction, androidx.compose.ui.Modifier.focusRequester(first))
                 if (second != null) TvButton(second, onSecond)

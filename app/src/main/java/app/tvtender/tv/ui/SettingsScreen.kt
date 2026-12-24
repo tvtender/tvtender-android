@@ -151,6 +151,7 @@ fun SettingsScreen(
         Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
         Column(
             Modifier.weight(1f).fillMaxHeight()
+                .ignoreOpeningOk() // the OK that opened the page mustn't press its first button
                 // Not enterable while the list is in use, so Android's first focus can't land on a page's button.
                 .focusProperties { enter = { if (inPane) FocusRequester.Default else FocusRequester.Cancel } }
                 .focusGroup()
@@ -483,7 +484,7 @@ private fun SportsSection(picker: SportsPicker, focus: FocusRequester, active: B
         picker.onChange(mine)
     }
 
-    Text("Your teams get cards on the Sports screen. For this TV only. OK picks or unpicks.", fontSize = 14.sp, color = Palette.muted, maxLines = 1)
+    Text("Teams get cards on this TV's Sports screen. OK picks or unpicks.", fontSize = 14.sp, color = Palette.muted, maxLines = 1)
     Spacer(Modifier.height(12.dp))
     Column(
         Modifier.fillMaxWidth().focusRequester(focus)

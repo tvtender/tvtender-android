@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -41,7 +42,8 @@ fun onFocus(focused: Boolean, normal: Color = Palette.text) = if (focused) Palet
 
 /**
  * For a panel that opens on an OK key-down: its rows act on the key-up, so letting go of the press that
- * opened it would pick a row straight away. Lets an OK key-up through only after an OK key-down inside.
+ * opened it would pick a row straight away. Lets an OK key-up through only after an OK key-down inside (a
+ * held OK repeating its key-down doesn't count).
  */
 @Composable
 fun Modifier.ignoreOpeningOk(): Modifier {
@@ -50,12 +52,16 @@ fun Modifier.ignoreOpeningOk(): Modifier {
         val ok = it.key == Key.DirectionCenter || it.key == Key.Enter || it.key == Key.NumPadEnter
         when {
             !ok -> false
-            it.type == KeyEventType.KeyDown -> { down = true; false }
-            it.type == KeyEventType.KeyUp && !down -> true
+            it.type == KeyEventType.KeyDown -> { if (it.nativeKeyEvent.repeatCount == 0) down = true; !down }
+            it.type == KeyEventType.KeyUp -> { val mine = down; down = false; !mine }
             else -> false
         }
     }
 }
+
+/** OK repeating because it's held down: screens that act on the key-down leave these alone. */
+fun KeyEvent.isHeldOk(): Boolean =
+    type == KeyEventType.KeyDown && nativeKeyEvent.repeatCount > 0 && (key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter)
 
 /** A focusable row (a list item, a menu entry): pale when focused, OK runs [onClick]. */
 @Composable

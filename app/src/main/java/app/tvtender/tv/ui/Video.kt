@@ -138,17 +138,24 @@ fun VideoSurface(player: Player, modifier: Modifier) {
  * Small preview of [url], with sound, on [player], the app's one player: providers often allow one stream
  * at a time, so the preview never opens a second. Already playing [url] (opened from the full screen
  * player) just carries on; otherwise it waits [settleMs] after the url changes, so moving quickly
- * through a list doesn't start a stream for every row.
+ * through a list doesn't start a stream for every row. A preview that fails, or that the provider hangs up
+ * on, is tried again: after 3 seconds, then 10, then every 30.
  */
 @Composable
 fun ChannelPreview(player: ExoPlayer, url: String?, modifier: Modifier, settleMs: Long = 700, muted: Boolean = false) {
     var failed by remember { mutableStateOf(false) }
-    DisposableEffect(player) {
+    var broken by remember(url) { mutableStateOf(0) } // failures in a row
+    var retry by remember(url) { mutableStateOf(0) } // each bump connects again
+    var playing by remember(url) { mutableStateOf(false) }
+    DisposableEffect(player, url) {
         // Sound stays on (going from the player to the guide shouldn't go quiet), except where [muted] asks.
         player.volume = if (muted) 0f else 1f
         val l = object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) { failed = true }
-            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) failed = false }
+            override fun onPlayerError(error: PlaybackException) { failed = true; playing = false; broken++ }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) { failed = false; playing = true }
+                if (state == Player.STATE_ENDED) { playing = false; broken++ } // live TV never ends: the provider hung up
+            }
         }
         player.addListener(l)
         onDispose { player.removeListener(l) }
@@ -160,7 +167,13 @@ fun ChannelPreview(player: ExoPlayer, url: String?, modifier: Modifier, settleMs
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (inBackground) { inBackground = false; resumed++ } }
     // The first channel shown starts at once; after that, a pause so scrolling doesn't open every channel.
     var first by remember { mutableStateOf(true) }
-    LaunchedEffect(url, resumed) {
+    LaunchedEffect(broken) {
+        if (broken == 0) return@LaunchedEffect
+        delay(when (broken) { 1 -> 3_000L; 2 -> 10_000L; else -> 30_000L })
+        if (!inBackground) retry++
+    }
+    LaunchedEffect(playing) { if (playing) { delay(30_000); broken = 0 } } // steady again
+    LaunchedEffect(url, resumed, retry) {
         if (url != null && player.isOn(url)) { first = false; return@LaunchedEffect }
         player.stop() // the old channel goes at once, the new one after a pause
         failed = false
@@ -175,9 +188,13 @@ fun ChannelPreview(player: ExoPlayer, url: String?, modifier: Modifier, settleMs
     }
 }
 
-/** True when the player is already loading or playing [url] without an error. */
+/**
+ * True when the player is already loading or playing [url] without an error. A stream the provider has closed
+ * (ended) isn't on: whoever wants it has to connect again.
+ */
 fun Player.isOn(url: String): Boolean =
-    currentMediaItem?.localConfiguration?.uri?.toString() == url && playerError == null && playbackState != Player.STATE_IDLE
+    currentMediaItem?.localConfiguration?.uri?.toString() == url && playerError == null &&
+        playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED
 
 fun Player.playUrl(url: String) {
     setMediaItem(MediaItem.fromUri(url))

@@ -17,6 +17,7 @@
     <!-- Most providers' streams are plain http, so cleartext must be allowed. -->
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:banner="@drawable/banner"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"

@@ -6,9 +6,11 @@ import android.util.Xml
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,7 +74,7 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
             if (running) age = Long.MAX_VALUE // new channels: the saved guide doesn't have them
             while (isActive) {
                 if (age >= REFRESH_MS) {
-                    val ok = runCatching { download(guideIds) }.isSuccess
+                    val ok = try { download(guideIds); true } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
                     if (!ok && byGuideId == null) byGuideId = emptyMap() // show the grid without a guide
                     waitCountingSleep(if (ok) REFRESH_MS else RETRY_MS)
                 } else {
@@ -95,15 +97,17 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
         val stored = http.newCall(Request.Builder().url(url).build()).execute().use { res ->
             if (res.code == 401 || res.code == 403) throw LoginRefused()
             if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
-            parse(res.body!!.byteStream(), guideIds)
+            parse(res.body!!.byteStream(), guideIds) { ensureActive() }
         }
+        ensureActive() // replaced by a download for a newer channel list: leave the file to that one
         val tmp = File(file.path + ".tmp")
         tmp.writeText(json.encodeToString(stored))
         tmp.renameTo(file)
         byGuideId = stored.toProgrammes()
     }
 
-    private fun parse(input: InputStream, guideIds: Set<String>): StoredGuide {
+    /** [check] runs at each programme, to stop a download nobody waits for any more. */
+    private fun parse(input: InputStream, guideIds: Set<String>, check: () -> Unit): StoredGuide {
         val now = System.currentTimeMillis()
         val from = now - KEEP_BEHIND_MS
         val to = now + KEEP_AHEAD_MS
@@ -114,10 +118,12 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
         var event = p.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             if (event == XmlPullParser.START_TAG && p.name == "programme") {
-                val channel = p.getAttributeValue(null, "channel")
-                val start = xmltvTime(p.getAttributeValue(null, "start"))
-                val stop = xmltvTime(p.getAttributeValue(null, "stop"))
-                if (channel == null || channel !in guideIds || start == null || stop == null || stop <= from || start >= to) {
+                check()
+                // The channel first: in a provider's whole guide most aren't this TV's, and reading times is slow.
+                val channel = p.getAttributeValue(null, "channel")?.takeIf { it in guideIds }
+                val start = channel?.let { xmltvTime(p.getAttributeValue(null, "start")) }
+                val stop = channel?.let { xmltvTime(p.getAttributeValue(null, "stop")) }
+                if (channel == null || start == null || stop == null || stop <= from || start >= to) {
                     skip(p)
                 } else {
                     var title = ""
@@ -144,7 +150,7 @@ class FullGuide(private val context: Context, private val login: SavedLogin, pri
             }
             event = p.next()
         }
-        return StoredGuide(now, out.mapValues { (_, v) -> v.sortedBy { it.s } }, FORMAT)
+        return StoredGuide(now, out.mapValues { (_, v) -> v.sortedBy { it.s }.distinctBy { it.s } }, FORMAT)
     }
 
     /** Skips the element the parser is on, children included. */

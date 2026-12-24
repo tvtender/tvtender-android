@@ -192,6 +192,17 @@ fun HomeScreen(
     val sortByName = app.tvtender.tv.data.GuideLook.sortByName
     val shown = remember(group, channels, favourites, sortByName) { app.tvtender.tv.data.GuideLook.sorted(channels.filter { inGroup(group, it) }) }
     var row by remember { mutableIntStateOf(shown.indexOfFirst { it.id == (startChannel ?: playingId) }.coerceAtLeast(0)) }
+    /** A group's channels in the order the guide shows them. */
+    fun channelsIn(g: String) = app.tvtender.tv.data.GuideLook.sorted(channels.filter { inGroup(g, it) })
+    // A fresh channel list came in, or a favorite was removed: stay on the same channel, wherever it is now.
+    val before = remember { arrayOf(group to shown) }
+    if (before[0].second !== shown) {
+        val (g, old) = before[0]
+        if (g == group) row = shown.indexOfFirst { it.id == old.getOrNull(row)?.id }.takeIf { it >= 0 } ?: row.coerceIn(0, shown.lastIndex.coerceAtLeast(0))
+        before[0] = group to shown
+    }
+    // The server took this group away: show all channels.
+    if (groups.none { it.id == group }) { group = ALL; row = 0 }
     // The time the selection follows: Up/Down picks the programme on at this time on the next channel.
     var at by remember { mutableLongStateOf(0L) }
     val atNow = maxOf(at, now)
@@ -200,8 +211,12 @@ fun HomeScreen(
     val window = windowStart + windowShift * HALF_HOUR
 
     var panel by remember { mutableStateOf(startPanel) }
-    var groupPick by remember { mutableIntStateOf(groups.indexOfFirst { it.id == group }.coerceAtLeast(0)) }
-    var menuPick by remember { mutableIntStateOf(menu.indexOf(if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv)) }
+    // The groups list follows the group showing; the menu remembers its entry, not its place (entries come and go).
+    fun groupPick() = groups.indexOfFirst { it.id == group }.coerceAtLeast(0)
+    var menuPick by remember { mutableStateOf(if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv) }
+    fun menuMove(by: Int) { menuPick = menu[(menu.indexOf(menuPick).coerceAtLeast(0) + by).coerceIn(0, menu.lastIndex)] }
+    // OK went down in the guide itself. The press that picked a group or a menu entry ends here too, and must do nothing more.
+    var okDown by remember { mutableStateOf(false) }
     var held by remember { mutableStateOf(false) } // OK is being held: a favourite, not a play
     var backHeld by remember { mutableStateOf(false) } // Back is being held: full screen, not the groups
     // OK on a programme that hasn't started: its details, with Remind me and Watch now.
@@ -217,7 +232,7 @@ fun HomeScreen(
     fun fullScreen() {
         val ch = previewChannel ?: return
         val g = if (inGroup(previewGroup, ch)) previewGroup else ALL
-        onPlay(ch, app.tvtender.tv.data.GuideLook.sorted(channels.filter { inGroup(g, it) }), g)
+        onPlay(ch, channelsIn(g), g)
     }
 
     val channel = shown.getOrNull(row)
@@ -230,8 +245,7 @@ fun HomeScreen(
         if (id == group) return
         val keep = channel?.id
         group = id
-        val next = channels.filter { inGroup(id, it) }
-        row = next.indexOfFirst { it.id == keep }.coerceAtLeast(0)
+        row = channelsIn(id).indexOfFirst { it.id == keep }.coerceAtLeast(0)
     }
     fun keepVisible(start: Long, end: Long) {
         val w = windowStart + windowShift * HALF_HOUR
@@ -254,7 +268,7 @@ fun HomeScreen(
         if (at <= now) { at = 0L; windowShift = 0 }
         return true
     }
-    fun menuStart() = menu.indexOf(if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv)
+    fun menuStart() = if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv
     fun menuChoose(entry: MenuEntry) {
         when (entry) {
             MenuEntry.Search -> onSearch(group, channel?.id)
@@ -275,7 +289,7 @@ fun HomeScreen(
         else {
             val g = if (groups.any { it.id == ch.categoryId }) ch.categoryId else ALL
             group = g
-            row = channels.filter { inGroup(g, it) }.indexOfFirst { it.id == ch.id }.coerceAtLeast(0)
+            row = channelsIn(g).indexOfFirst { it.id == ch.id }.coerceAtLeast(0)
         }
         at = 0L; windowShift = 0
     }
@@ -283,7 +297,7 @@ fun HomeScreen(
     // Back: guide → groups → menu → out of the app.
     BackHandler {
         when (panel) {
-            Panel.None -> { groupPick = groups.indexOfFirst { it.id == group }.coerceAtLeast(0); panel = Panel.Groups }
+            Panel.None -> panel = Panel.Groups
             Panel.Groups -> { menuPick = menuStart(); panel = Panel.Menu }
             Panel.Menu -> (context as? Activity)?.finish()
         }
@@ -329,15 +343,17 @@ fun HomeScreen(
                 // OK: a short press acts when it's let go; held, it adds or removes a favourite (guide only).
                 if (ok && panel == Panel.None) {
                     if (e.type == KeyEventType.KeyDown) {
-                        if (e.nativeKeyEvent.repeatCount > 0 && !held) { held = true; channel?.let(onToggleFavourite) }
+                        if (e.nativeKeyEvent.repeatCount == 0) okDown = true
+                        else if (okDown && !held) { held = true; channel?.let(onToggleFavourite) }
                     } else if (e.type == KeyEventType.KeyUp) {
                         val later = selected?.takeIf { p -> p.startMs > now }
-                        if (!held) channel?.let {
+                        if (okDown && !held) channel?.let {
                             if (later != null) { details = it to later; detailsPick = 0 }
                             else if (it.id == previewId) onPlay(it, shown, group)
                             else { previewId = it.id; previewGroup = group; onPreview(it) }
                         }
                         held = false
+                        okDown = false
                     }
                     return@onPreviewKeyEvent true
                 }
@@ -350,26 +366,26 @@ fun HomeScreen(
                         Key.ChannelDown, Key.PageDown, Key.MediaFastForward -> { row = (row + PAGE).coerceAtMost((shown.size - 1).coerceAtLeast(0)); true }
                         Key.DirectionRight -> { step(1); true }
                         Key.DirectionLeft -> {
-                            if (!step(-1)) { groupPick = groups.indexOfFirst { it.id == group }.coerceAtLeast(0); panel = Panel.Groups }
+                            if (!step(-1)) panel = Panel.Groups
                             true
                         }
                         Key.Menu -> { menuPick = menuStart(); panel = Panel.Menu; true }
                         else -> false
                     }
                     Panel.Groups -> when (e.key) {
-                        Key.DirectionUp -> { groupPick = (groupPick - 1).coerceAtLeast(0); showGroup(groups[groupPick].id); true }
-                        Key.DirectionDown -> { groupPick = (groupPick + 1).coerceAtMost(groups.lastIndex); showGroup(groups[groupPick].id); true }
-                        Key.ChannelUp, Key.PageUp -> { groupPick = (groupPick - 8).coerceAtLeast(0); showGroup(groups[groupPick].id); true }
-                        Key.ChannelDown, Key.PageDown -> { groupPick = (groupPick + 8).coerceAtMost(groups.lastIndex); showGroup(groups[groupPick].id); true }
-                        Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { showGroup(groups[groupPick].id); panel = Panel.None; true }
+                        Key.DirectionUp -> { showGroup(groups[(groupPick() - 1).coerceAtLeast(0)].id); true }
+                        Key.DirectionDown -> { showGroup(groups[(groupPick() + 1).coerceAtMost(groups.lastIndex)].id); true }
+                        Key.ChannelUp, Key.PageUp -> { showGroup(groups[(groupPick() - 8).coerceAtLeast(0)].id); true }
+                        Key.ChannelDown, Key.PageDown -> { showGroup(groups[(groupPick() + 8).coerceAtMost(groups.lastIndex)].id); true }
+                        Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { panel = Panel.None; true }
                         Key.DirectionLeft, Key.Menu -> { menuPick = menuStart(); panel = Panel.Menu; true }
                         else -> false
                     }
                     Panel.Menu -> when (e.key) {
-                        Key.DirectionUp -> { menuPick = (menuPick - 1).coerceAtLeast(0); true }
-                        Key.DirectionDown -> { menuPick = (menuPick + 1).coerceAtMost(menu.lastIndex); true }
-                        Key.DirectionRight -> { groupPick = groups.indexOfFirst { it.id == group }.coerceAtLeast(0); panel = Panel.Groups; true }
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { menuChoose(menu[menuPick]); true }
+                        Key.DirectionUp -> { menuMove(-1); true }
+                        Key.DirectionDown -> { menuMove(1); true }
+                        Key.DirectionRight -> { panel = Panel.Groups; true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (menuPick in menu && e.nativeKeyEvent.repeatCount == 0) menuChoose(menuPick); true }
                         Key.DirectionLeft, Key.Menu -> true
                         else -> false
                     }
@@ -393,14 +409,14 @@ fun HomeScreen(
         val active = if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv
         if (shift > 0.dp) Row(Modifier.fillMaxHeight().offset(x = shift - RAIL - GROUPS).background(Palette.bg)) {
             Rail(menu, active, updateAvailable)
-            GroupsPanel(groups, groupPick, group, focused = panel == Panel.Groups)
+            GroupsPanel(groups, groupPick(), group, focused = panel == Panel.Groups)
         }
         // The menu: the icon rail widens into a card (its icons stay where they were), over everything dimmed.
         val menuOpen = panel == Panel.Menu
         val dim by animateFloatAsState(if (menuOpen) 0.6f else 0f, tween(180), label = "dim")
         val menuWidth by animateDpAsState(if (menuOpen) MENU else RAIL, tween(180), label = "menu")
         if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
-        if (menuOpen || menuWidth > RAIL) MenuCard(menu, menuPick, active, menuWidth, updateAvailable, continueCount)
+        if (menuOpen || menuWidth > RAIL) MenuCard(menu, menu.indexOf(menuPick), active, menuWidth, updateAvailable, continueCount)
         NumberBox(numbers, Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 28.dp))
         note?.let { (ch, p) -> ReminderNote(p.title, ch.name, p.startMs, timeFormat, Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 22.dp)) }
         details?.let { (ch, p) -> ProgramDetails(ch, p, now, hasReminder(ch, p), detailsPick, timeFormat) }

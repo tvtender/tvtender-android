@@ -191,6 +191,7 @@ fun FilmsScreen(
         Modifier.fillMaxSize().background(Palette.bg).focusRequester(focus)
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                if (e.isHeldOk()) return@onKeyEvent true
                 when (area) {
                     Area.Categories -> when (e.key) {
                         Key.DirectionUp -> { if (catPick > 0) { catPick--; gridPick = 0 }; true }
@@ -719,6 +720,7 @@ fun FilmPlayerScreen(
                     }
                 }
                 if (e.type != KeyEventType.KeyDown || panel != FilmPanel.None) return@onKeyEvent false
+                if (e.isHeldOk()) return@onKeyEvent true // held, it would pause and play over and over
                 if (nextAt != null) return@onKeyEvent when (e.key) {
                     Key.DirectionLeft, Key.DirectionRight -> { nextChoice = 1 - nextChoice; true }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (nextChoice == 0) goNext() else cancelNext(); true }
