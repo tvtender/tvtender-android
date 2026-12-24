@@ -103,6 +103,24 @@ fun GlideToRow(grid: LazyGridState, columns: Int, topRow: Int) {
     }
 }
 
+/** The same sideways, for a row of cards: glides so card [first] is at the left edge. */
+@Composable
+fun GlideToCard(row: LazyListState, first: Int, key: Any? = null) {
+    val left by rememberUpdatedState(first)
+    LaunchedEffect(row, key) {
+        // A card and its gap, as laid out.
+        fun size() = row.layoutInfo.let { l -> (l.visibleItemsInfo.firstOrNull()?.size ?: 0) + l.mainAxisItemSpacing }.toFloat().coerceAtLeast(1f)
+        Rows(
+            row,
+            at = { row.firstVisibleItemIndex * size() + row.firstVisibleItemScrollOffset },
+            goal = { left * size() },
+            view = { row.layoutInfo.viewportSize.width },
+            ready = { row.layoutInfo.visibleItemsInfo.isNotEmpty() },
+            jumpTo = { row.scrollToItem((it / size()).toInt()) },
+        ).follow()
+    }
+}
+
 /** The first row showing when [row] is picked and [fit] whole rows fit: moves only as far as it must. */
 @Composable
 fun rememberTopRow(row: Int, fit: Int): Int {

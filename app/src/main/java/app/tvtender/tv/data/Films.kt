@@ -96,7 +96,11 @@ data class Episode(
     val durationSecs: Int = 0,
     /** A still from the episode, when the provider has one. */
     val image: String? = null,
+    /** The day it first aired, "2026-11-14", when the provider says. */
+    val aired: String? = null,
 )
+
+private val AIRED = Regex("""[12]\d{3}-\d{2}-\d{2}""")
 
 /** A series' details and all its episodes, in order. */
 data class SeriesInfo(val info: FilmInfo, val episodes: List<Episode>) {
@@ -294,6 +298,7 @@ class FilmLibrary(private val login: SavedLogin, val kind: VodKind = VodKind.Mov
                 plot = (ei?.get("plot").str() ?: ei?.get("overview").str()).orEmpty().trim(),
                 durationSecs = ei?.get("duration_secs").str()?.toDoubleOrNull()?.toInt() ?: durationOf(ei?.get("duration").str()),
                 image = (ei?.get("movie_image").str() ?: ei?.get("cover_big").str() ?: ei?.get("still_path").str())?.takeIf { it.startsWith("http") },
+                aired = listOf("releasedate", "release_date", "air_date").firstNotNullOfOrNull { k -> ei?.get(k).str()?.take(10)?.takeIf { AIRED.matches(it) } },
             )
         }
         // Providers send {"1": [...], "2": [...]} or, now and then, [[...], [...]].

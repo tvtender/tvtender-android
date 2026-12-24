@@ -350,17 +350,18 @@ private fun FilmHeadline(film: Film?, info: FilmInfo?) {
     }
 }
 
-internal fun metaLine(film: Film, info: FilmInfo?): String = listOfNotNull(
+internal fun metaLine(film: Film, info: FilmInfo?, episodes: String? = null): String = listOfNotNull(
     info?.year ?: film.year,
     info?.durationSecs?.takeIf { it > 0 }?.let { lengthText(it) },
     info?.seasons?.takeIf { it > 0 }?.let { if (it == 1) "1 season" else "$it seasons" },
+    episodes,
     (info?.rating ?: film.rating)?.let { "★ $it" },
     info?.genre?.takeIf { it.isNotBlank() },
 ).joinToString("  ·  ")
 
 fun lengthText(secs: Int): String {
     val m = secs / 60
-    return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
+    return when { m < 60 -> "$m min"; m % 60 == 0 -> "${m / 60} h"; else -> "${m / 60} h ${m % 60} min" }
 }
 
 /** "48:40" or "1:19:20". */

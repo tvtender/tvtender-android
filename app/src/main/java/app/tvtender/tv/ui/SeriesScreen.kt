@@ -7,8 +7,10 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,16 +18,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,10 +65,11 @@ private enum class SeriesArea { Play, Seasons, Episodes }
 fun Episode.tag(): String = "S$season E$number"
 
 /**
- * One series: its details and a Play button (Continue S1 E3, or the next episode), the seasons, then the
- * season's episodes.
+ * One series: its details and a Play button (Continue S1 E3, or the next episode), the seasons, then a row of
+ * the season's episodes, each with its picture.
  *
- * Keys: Up/Down move between Play, the seasons and the episodes; Left/Right pick a season; OK plays.
+ * Keys: Up/Down move between Play, the seasons and the episodes; Left/Right pick a season or an episode (past
+ * the last one comes the next season); OK plays.
  */
 @Composable
 fun SeriesScreen(
@@ -97,7 +101,18 @@ fun SeriesScreen(
     val anchor = episodes.firstOrNull { it.id == startEpisode } ?: upNext
     var season by remember(seasons) { mutableIntStateOf(seasons.indexOf(anchor?.season).coerceAtLeast(0)) }
     val inSeason = remember(data, season) { episodes.filter { it.season == seasons.getOrNull(season) } }
-    var pick by remember(inSeason) { mutableIntStateOf(inSeason.indexOfFirst { it.id == anchor?.id }.coerceAtLeast(0)) }
+    var land by remember(data) { mutableStateOf(anchor?.id) } // the episode to be on when its season opens
+    var pick by remember(inSeason) { mutableIntStateOf(inSeason.indexOfFirst { it.id == land }.coerceAtLeast(0)) }
+    fun toSeason(i: Int, episode: Int? = anchor?.id) { if (i in seasons.indices) { land = episode; season = i } }
+    fun move(by: Int) {
+        val to = pick + by
+        when {
+            to in inSeason.indices -> pick = to
+            by == 1 -> toSeason(season + 1, null)
+            by == -1 -> toSeason(season - 1, episodes.lastOrNull { it.season == seasons.getOrNull(season - 1) }?.id)
+            else -> pick = to.coerceIn(0, inSeason.lastIndex.coerceAtLeast(0))
+        }
+    }
     var area by remember { mutableStateOf(if (startEpisode != null) SeriesArea.Episodes else SeriesArea.Play) }
 
     val focus = remember { FocusRequester() }
@@ -118,81 +133,89 @@ fun SeriesScreen(
                         else -> false
                     }
                     SeriesArea.Seasons -> when {
-                        e.key == Key.DirectionLeft -> { if (season > 0) season--; true }
-                        e.key == Key.DirectionRight -> { if (season < seasons.lastIndex) season++; true }
+                        e.key == Key.DirectionLeft -> { toSeason(season - 1); true }
+                        e.key == Key.DirectionRight -> { toSeason(season + 1); true }
                         e.key == Key.DirectionUp -> { area = SeriesArea.Play; true }
                         ok || e.key == Key.DirectionDown -> { if (inSeason.isNotEmpty()) area = SeriesArea.Episodes; true }
                         else -> false
                     }
                     SeriesArea.Episodes -> when (e.key) {
-                        Key.DirectionUp -> { if (pick > 0) pick-- else area = if (seasons.size > 1) SeriesArea.Seasons else SeriesArea.Play; true }
-                        Key.DirectionDown -> { if (pick < inSeason.lastIndex) pick++; true }
-                        Key.ChannelUp, Key.PageUp -> { pick = (pick - 5).coerceAtLeast(0); true }
-                        Key.ChannelDown, Key.PageDown -> { pick = (pick + 5).coerceAtMost(inSeason.lastIndex); true }
-                        Key.DirectionLeft -> { if (season > 0) season--; true }
-                        Key.DirectionRight -> { if (season < seasons.lastIndex) season++; true }
+                        Key.DirectionUp -> { area = if (seasons.size > 1) SeriesArea.Seasons else SeriesArea.Play; true }
+                        Key.DirectionDown -> true
+                        Key.DirectionLeft -> { move(-1); true }
+                        Key.DirectionRight -> { move(1); true }
+                        Key.ChannelUp, Key.PageUp, Key.MediaRewind -> { move(-CARDS); true }
+                        Key.ChannelDown, Key.PageDown, Key.MediaFastForward -> { move(CARDS); true }
                         else -> if (ok) { inSeason.getOrNull(pick)?.let { onPlay(it, startOf(it)) }; true } else false
                     }
                 }
             }
             .focusable(),
     ) {
-        info?.backdrop?.let { b ->
-            AsyncImage(b, null, contentScale = ContentScale.Crop, alpha = 0.3f, modifier = Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Palette.bg, Palette.bg.copy(alpha = 0.85f), Palette.bg.copy(alpha = 0.4f)))))
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.bg), startY = 300f)))
-        }
-        Column(Modifier.fillMaxSize().padding(start = 56.dp, top = 36.dp, end = 56.dp)) {
-            Row {
-                FilmPoster(show, focused = false, poster = info?.poster ?: show.poster, caption = false, modifier = Modifier.width(120.dp))
-                Spacer(Modifier.width(28.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(show.name, fontSize = 28.sp, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(4.dp))
-                    Text(metaLine(show, info), fontSize = 15.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(8.dp))
-                    val plot = info?.plot.orEmpty()
-                    Text(
-                        plot.ifBlank { if (loaded) "No description for this series." else "" },
-                        fontSize = 15.sp, color = Palette.text.copy(alpha = 0.85f), lineHeight = 22.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.width(760.dp),
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    if (upNext != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                        val label = when {
-                            lastPart -> "▶  Continue ${upNext.tag()}"
-                            else -> "▶  Play ${upNext.tag()}"
-                        }
-                        Chip(label, on = area == SeriesArea.Play, strong = true)
-                        if (lastPart && last!!.durationMs > 0) {
-                            Spacer(Modifier.width(14.dp))
-                            Text("${lengthText(((last.durationMs - last.positionMs) / 1000).toInt())} left", fontSize = 13.sp, color = Palette.muted)
-                        }
+        // The show's picture fills the top right, fading into the page; without one, its poster stands there.
+        val backdrop = info?.backdrop
+        if (backdrop != null) Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.72f).aspectRatio(16f / 9f)) {
+            AsyncImage(backdrop, null, contentScale = ContentScale.Crop, alpha = 0.7f, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Palette.bg, 0.25f to Palette.bg.copy(alpha = 0.8f), 0.7f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.25f to Color.Transparent, 0.7f to Palette.bg.copy(alpha = 0.94f), 1f to Palette.bg)))
+        } else if (loaded) FilmPoster(show, focused = false, poster = info?.poster ?: show.poster, caption = false, modifier = Modifier.align(Alignment.TopEnd).padding(top = 32.dp, end = SIDE).width(130.dp))
+        Column(Modifier.fillMaxSize().padding(top = 32.dp)) {
+            Column(Modifier.padding(start = SIDE).width(560.dp)) {
+                Text(show.name, fontSize = 30.sp, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                val count = episodes.size.takeIf { it > 0 }?.let { if (it == 1) "1 episode" else "$it episodes" }
+                Text(metaLine(show, info, count), fontSize = 15.sp, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    info?.plot.orEmpty().ifBlank { if (loaded) "No description for this series." else "" },
+                    fontSize = 14.sp, color = Palette.text.copy(alpha = 0.85f), lineHeight = 20.sp, minLines = 2, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(14.dp))
+                if (upNext != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Chip("▶  ${if (lastPart) "Continue" else "Play"} ${upNext.tag()}", on = area == SeriesArea.Play, strong = true)
+                    if (lastPart && last!!.durationMs > 0) {
+                        Spacer(Modifier.width(14.dp))
+                        Text("${lengthText(((last.durationMs - last.positionMs) / 1000).toInt())} left", fontSize = 13.sp, color = Palette.muted)
                     }
                 }
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.weight(1f))
             when {
-                !loaded -> Text("Loading…", fontSize = 16.sp, color = Palette.muted)
-                data == null -> Text("Couldn't load this series. Check the TV's internet connection.", fontSize = 16.sp, color = Palette.muted)
-                episodes.isEmpty() -> Text("No episodes in this series yet.", fontSize = 16.sp, color = Palette.muted)
+                !loaded -> Text("Loading…", fontSize = 16.sp, color = Palette.muted, modifier = Modifier.padding(start = SIDE))
+                data == null -> Text("Couldn't load this series. Check the TV's internet connection.", fontSize = 16.sp, color = Palette.muted, modifier = Modifier.padding(start = SIDE))
+                episodes.isEmpty() -> Text("No episodes in this series yet.", fontSize = 16.sp, color = Palette.muted, modifier = Modifier.padding(start = SIDE))
                 else -> {
                     if (seasons.size > 1) {
                         val row = rememberLazyListState()
                         LaunchedEffect(season) { row.animateScrollToItem((season - 2).coerceAtLeast(0)) }
-                        LazyRow(state = row, userScrollEnabled = false, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(state = row, userScrollEnabled = false, contentPadding = PaddingValues(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             itemsIndexed(seasons) { i, s ->
-                                Chip("Season $s", on = area == SeriesArea.Seasons && i == season, picked = i == season)
+                                Chip(if (s == 0) "Specials" else "Season $s", on = area == SeriesArea.Seasons && i == season, picked = i == season)
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    EpisodeList(inSeason, pick, area == SeriesArea.Episodes, watched, lastEp?.takeIf { lastPart }?.id, last?.let { if (it.durationMs > 0) it.positionMs.toFloat() / it.durationMs else 0f } ?: 0f)
+                    } else Text("EPISODES", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(start = SIDE))
+                    Spacer(Modifier.height(12.dp))
+                    val active = area == SeriesArea.Episodes
+                    EpisodeRow(
+                        inSeason, pick, active, watched, lastEp?.takeIf { lastPart }?.id,
+                        last?.let { if (it.durationMs > 0) it.positionMs.toFloat() / it.durationMs else 0f } ?: 0f,
+                        fallback = backdrop ?: info?.poster ?: show.poster,
+                    )
+                    // What the picked episode is about; the space stays when there's nothing, so the row never jumps.
+                    if (inSeason.any { it.plot.isNotBlank() }) Text(
+                        if (active) inSeason.getOrNull(pick)?.plot.orEmpty() else "", fontSize = 14.sp, lineHeight = 20.sp, color = Palette.muted,
+                        minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = SIDE, end = SIDE, top = 12.dp).width(780.dp),
+                    )
                 }
             }
+            Spacer(Modifier.height(28.dp))
         }
     }
 }
+
+private const val CARDS = 4 // episodes on screen
+private val SIDE = 48.dp
+private val CARD_GAP = 16.dp
 
 /** A button or season tab, drawn by hand: the screen handles the keys itself. */
 @Composable
@@ -212,58 +235,56 @@ private fun Chip(label: String, on: Boolean, picked: Boolean = false, strong: Bo
     }
 }
 
+/** The season's episodes side by side, gliding so the picked one is on screen; the next one peeks in at the right. */
 @Composable
-private fun EpisodeList(episodes: List<Episode>, pick: Int, active: Boolean, watched: Set<Int>, partId: Int?, partFraction: Float) {
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (pick - 2).coerceAtLeast(0))
-    LaunchedEffect(pick, episodes) {
-        val first = list.firstVisibleItemIndex
-        val visible = list.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
-        if (pick < first + 1 || pick > first + visible - 2) list.animateScrollToItem((pick - 2).coerceAtLeast(0))
-    }
-    LazyColumn(state = list, userScrollEnabled = false, modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
-        itemsIndexed(episodes, key = { _, e -> e.id }) { i, e ->
-            val on = active && i == pick
-            val here = i == pick
-            // The picked episode opens up: its still (when there is one) and its plot.
-            val still = if (here) e.image else null
-            Row(
-                Modifier.fillMaxWidth().height(if (still != null) 104.dp else if (here && e.plot.isNotBlank()) 72.dp else 48.dp).clip(RoundedCornerShape(2.dp))
-                    .background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("${e.number}", fontSize = 16.sp, color = if (on) Palette.onHighlightMuted else Palette.dim, modifier = Modifier.width(40.dp))
-                if (still != null) {
-                    AsyncImage(
-                        still, null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.width(156.dp).height(88.dp).clip(RoundedCornerShape(2.dp)).background(Palette.panel2),
-                    )
-                    Spacer(Modifier.width(18.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(e.title, fontSize = 16.sp, color = onFocus(on), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (here && e.plot.isNotBlank()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            e.plot, fontSize = 13.sp, color = if (on) Palette.onHighlightMuted else Palette.muted,
-                            maxLines = if (still != null) 2 else 1, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp,
-                        )
-                    }
-                }
-                if (e.id == partId && partFraction > 0f) {
-                    Spacer(Modifier.width(14.dp))
-                    Box(Modifier.width(80.dp).height(3.dp).background(if (on) Palette.onHighlightMuted.copy(alpha = 0.3f) else Palette.border)) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(partFraction.coerceIn(0f, 1f)).background(Palette.accent))
-                    }
-                }
-                if (e.id in watched) {
-                    Spacer(Modifier.width(14.dp))
-                    Icon(Icons.Filled.CheckCircle, "Watched", Modifier.size(18.dp), tint = Palette.ok)
-                }
-                if (e.durationSecs > 0) {
-                    Spacer(Modifier.width(14.dp))
-                    Text(lengthText(e.durationSecs), fontSize = 14.sp, color = if (on) Palette.onHighlightMuted else Palette.muted)
+private fun EpisodeRow(episodes: List<Episode>, pick: Int, active: Boolean, watched: Set<Int>, partId: Int?, partFraction: Float, fallback: String?) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val card = (maxWidth - SIDE * 2 - CARD_GAP * (CARDS - 1)) / CARDS
+        key(episodes) {
+            val state = rememberLazyListState()
+            GlideToCard(state, rememberTopRow(pick, CARDS).coerceAtMost((episodes.size - CARDS).coerceAtLeast(0)))
+            LazyRow(state = state, userScrollEnabled = false, contentPadding = PaddingValues(horizontal = SIDE), horizontalArrangement = Arrangement.spacedBy(CARD_GAP)) {
+                itemsIndexed(episodes, key = { _, e -> e.id }) { i, e ->
+                    EpisodeCard(e, active && i == pick, e.id in watched, if (e.id == partId) partFraction else 0f, fallback, Modifier.width(card))
                 }
             }
         }
+    }
+}
+
+/** Providers often have no name for an episode, only "Episode 3". */
+internal fun episodeName(e: Episode): String =
+    if (e.title.isBlank() || e.title.equals("Episode ${e.number}", ignoreCase = true)) "Episode ${e.number}" else "${e.number}. ${e.title}"
+
+/** "Nov 14, 2026" from "2026-11-14". */
+internal fun airedText(day: String?): String? = day?.let {
+    runCatching { java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US).format(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { isLenient = false }.parse(it)!!) }.getOrNull()
+}
+
+@Composable
+private fun EpisodeCard(e: Episode, focused: Boolean, watched: Boolean, part: Float, fallback: String?, modifier: Modifier) {
+    val shape = RoundedCornerShape(3.dp)
+    var broken by remember(e.image) { mutableStateOf(e.image == null) }
+    Column(modifier) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(Palette.panel2).border(if (focused) 3.dp else 1.dp, if (focused) Palette.highlight else Palette.border, shape)) {
+            val inside = Modifier.fillMaxSize().padding(if (focused) 3.dp else 1.dp)
+            if (!broken) AsyncImage(e.image, null, contentScale = ContentScale.Crop, modifier = inside, onError = { broken = true })
+            else {
+                // No picture of this episode: the show's own, dimmed, with the number on it.
+                if (fallback != null) AsyncImage(fallback, null, contentScale = ContentScale.Crop, alpha = 0.3f, modifier = inside)
+                Text("${e.number}", fontSize = 40.sp, fontWeight = FontWeight.Light, color = Palette.text, modifier = Modifier.align(Alignment.Center))
+            }
+            if (watched) Icon(Icons.Filled.CheckCircle, "Watched", Modifier.align(Alignment.TopEnd).padding(8.dp).size(18.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape), tint = Palette.ok)
+            if (e.durationSecs > 0) Text(
+                lengthText(e.durationSecs), fontSize = 12.sp, color = Palette.text,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 9.dp).clip(shape).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            if (part > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.6f))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(part.coerceIn(0f, 1f)).background(Palette.accent))
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(episodeName(e), fontSize = 15.sp, color = if (focused) Palette.text else Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        airedText(e.aired)?.let { Text(it, fontSize = 12.sp, color = Palette.dim, maxLines = 1) }
     }
 }
