@@ -316,7 +316,7 @@ private fun Banner(channel: Channel, guide: NowNext?, error: String?, modifier: 
 @Composable
 private fun ChannelOverlay(channels: List<Channel>, pick: Int, playing: Int, guide: (Channel) -> NowNext?, onWant: (Channel) -> Unit) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (pick - 3).coerceAtLeast(0))
-    LaunchedEffect(pick) { list.animateScrollToItem((pick - 3).coerceAtLeast(0)) }
+    GlideToPick(list, { pick }, 52.dp)
     Row(Modifier.fillMaxSize()) {
         Column(
             Modifier

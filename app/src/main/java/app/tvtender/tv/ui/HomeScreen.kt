@@ -1,6 +1,7 @@
 package app.tvtender.tv.ui
 
 import android.app.Activity
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.SportsFootball
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -48,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,6 +84,7 @@ import app.tvtender.tv.data.FAVOURITES
 import app.tvtender.tv.data.Programme
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import java.util.Date
 
 /** The "All channels" group. */
@@ -109,6 +113,8 @@ private val RAIL_TOP = 100.dp // where the rail's first icon starts; the menu ca
 private val ROW = 44.dp
 private val CHANNEL_COL = 208.dp
 private const val PAGE = 7 // rows on screen
+private const val ABOVE = 3 // the channel picked stays in the middle row, with this many above it
+private const val SETTLE_MS = 150L // steps closer together than this are a held button
 private val ELAPSED = Color(0xFF29313A)
 private val SELECTED_IDLE = Color(0xFF323B46)
 private val ELAPSED_ON_HIGHLIGHT = Color(0xFFC4D1DE)
@@ -235,17 +241,30 @@ fun HomeScreen(
         onPlay(ch, channelsIn(g), g)
     }
 
-    val channel = shown.getOrNull(row)
-    val rowProgs = channel?.let(programmes).orEmpty()
-    val selected = rowProgs.firstOrNull { it.startMs <= atNow && it.endMs > atNow }
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (row - 1).coerceAtLeast(0))
-    LaunchedEffect(row, group) { keepRowVisible(list, row) }
+    // Asked for when a key needs them, not read here: a step up or down then redraws two rows, not the whole screen.
+    fun channel() = shown.getOrNull(row)
+    fun rowProgs() = channel()?.let(programmes).orEmpty()
+    fun selected() = rowProgs().firstOrNull { it.startMs <= atNow && it.endMs > atNow }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = remember { (row - ABOVE).coerceAtLeast(0) })
+    GlideToPick(list, { row }, ROW, ABOVE, key = group)
+    // The details at the top: at once for a single step, and when it stops for a held Up or Down.
+    var topRow by remember { mutableIntStateOf(row) }
+    LaunchedEffect(Unit) {
+        var last = 0L
+        snapshotFlow { row }.collectLatest {
+            val quick = SystemClock.uptimeMillis() - last < SETTLE_MS
+            last = SystemClock.uptimeMillis()
+            if (quick) delay(SETTLE_MS)
+            topRow = it
+        }
+    }
 
     fun showGroup(id: String) {
         if (id == group) return
-        val keep = channel?.id
+        val keep = channel()?.id
         group = id
         row = channelsIn(id).indexOfFirst { it.id == keep }.coerceAtLeast(0)
+        topRow = row
     }
     fun keepVisible(start: Long, end: Long) {
         val w = windowStart + windowShift * HALF_HOUR
@@ -254,7 +273,8 @@ fun HomeScreen(
     }
     // Right/Left through the row's programmes. Returns false at the programme on now (Left then opens the groups).
     fun step(dir: Int): Boolean {
-        val cur = selected
+        val cur = selected()
+        val rowProgs = rowProgs()
         if (dir < 0 && (cur?.startMs ?: atNow) <= now) return false
         val target = if (dir > 0) rowProgs.firstOrNull { it.startMs >= (cur?.endMs ?: atNow) }
         else rowProgs.lastOrNull { it.endMs <= (cur?.startMs ?: atNow) && it.endMs > now }
@@ -271,7 +291,7 @@ fun HomeScreen(
     fun menuStart() = if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv
     fun menuChoose(entry: MenuEntry) {
         when (entry) {
-            MenuEntry.Search -> onSearch(group, channel?.id)
+            MenuEntry.Search -> onSearch(group, channel()?.id)
             MenuEntry.LiveTv -> { showGroup(if (group == FAVOURITES) ALL else group); panel = Panel.None }
             MenuEntry.Favourites -> { showGroup(FAVOURITES); panel = Panel.None }
             MenuEntry.Continue -> onContinue()
@@ -291,6 +311,7 @@ fun HomeScreen(
             group = g
             row = channelsIn(g).indexOfFirst { it.id == ch.id }.coerceAtLeast(0)
         }
+        topRow = row
         at = 0L; windowShift = 0
     }
 
@@ -344,10 +365,10 @@ fun HomeScreen(
                 if (ok && panel == Panel.None) {
                     if (e.type == KeyEventType.KeyDown) {
                         if (e.nativeKeyEvent.repeatCount == 0) okDown = true
-                        else if (okDown && !held) { held = true; channel?.let(onToggleFavourite) }
+                        else if (okDown && !held) { held = true; channel()?.let(onToggleFavourite) }
                     } else if (e.type == KeyEventType.KeyUp) {
-                        val later = selected?.takeIf { p -> p.startMs > now }
-                        if (okDown && !held) channel?.let {
+                        val later = selected()?.takeIf { p -> p.startMs > now }
+                        if (okDown && !held) channel()?.let {
                             if (later != null) { details = it to later; detailsPick = 0 }
                             else if (it.id == previewId) onPlay(it, shown, group)
                             else { previewId = it.id; previewGroup = group; onPreview(it) }
@@ -397,11 +418,13 @@ fun HomeScreen(
         // and preview stay live beside the groups, so moving through them shows each group's channels.
         val shift by animateDpAsState(if (panel != Panel.None) RAIL + GROUPS else 0.dp, tween(180), label = "shift")
         Column(Modifier.fillMaxSize().offset(x = shift).padding(start = 8.dp)) {
-            Top(channel, previewChannel, selected, rowProgs, now, timeFormat, player, previewUrl, hasReminder)
+            val top = shown.getOrNull(topRow)
+            val topProgs = top?.let(programmes).orEmpty()
+            Top(top, previewChannel, topProgs.firstOrNull { it.startMs <= atNow && it.endMs > atNow }, topProgs, now, timeFormat, player, previewUrl, hasReminder)
             GuideGrid(
                 groupName = groups.firstOrNull { it.id == group }?.name.orEmpty(),
                 channels = shown, programmes = programmes, onWant = onWant, list = list,
-                row = row, at = atNow, now = now, window = window, isFav = isFav, playingId = previewId, hasReminder = hasReminder,
+                row = { row }, at = atNow, now = now, window = window, isFav = isFav, playingId = previewId, hasReminder = hasReminder,
                 timeFormat = timeFormat, active = panel == Panel.None,
                 empty = if (group == FAVOURITES) "No favorites yet. Hold OK on a channel to add it." else "No channels in this group.",
             )
@@ -421,11 +444,6 @@ fun HomeScreen(
         note?.let { (ch, p) -> ReminderNote(p.title, ch.name, p.startMs, timeFormat, Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 22.dp)) }
         details?.let { (ch, p) -> ProgramDetails(ch, p, now, hasReminder(ch, p), detailsPick, timeFormat) }
     }
-}
-
-private suspend fun keepRowVisible(list: LazyListState, row: Int) {
-    val first = list.firstVisibleItemIndex
-    if (row < first + 1 || row > first + PAGE - 2) list.animateScrollToItem((row - 1).coerceAtLeast(0))
 }
 
 // ---------- Top: preview and what's selected ----------
@@ -527,7 +545,7 @@ private fun GuideGrid(
     programmes: (Channel) -> List<Programme>,
     onWant: (Channel) -> Unit,
     list: LazyListState,
-    row: Int,
+    row: () -> Int,
     at: Long,
     now: Long,
     window: Long,
@@ -566,7 +584,8 @@ private fun GuideGrid(
             LazyColumn(Modifier.height(ROW * PAGE), state = list, userScrollEnabled = false) {
                 itemsIndexed(channels, key = { _, c -> c.id }) { i, ch ->
                     LaunchedEffect(ch.id) { onWant(ch) }
-                    GuideRow(ch, programmes(ch), i == row, at, now, window, gridWidth, x, isFav(ch), ch.id == playingId, active) { p -> hasReminder(ch, p) }
+                    val isRow by remember(i, row) { derivedStateOf { row() == i } }
+                    GuideRow(ch, programmes(ch), isRow, at, now, window, gridWidth, x, isFav(ch), ch.id == playingId, active) { p -> hasReminder(ch, p) }
                 }
             }
         }
@@ -608,9 +627,8 @@ private fun GuideRow(
             }
             Box(Modifier.width(gridWidth).fillMaxHeight()) {
                 val end = window + WINDOW
-                val shape = RoundedCornerShape(2.dp)
                 // Programmes in the window, with any gap in the guide filled by a cell showing the channel's name.
-                val shown = buildList {
+                val shown = remember(ch, progs, window) { buildList {
                     var t = window
                     for (p in progs.sortedBy { it.startMs }) {
                         if (p.endMs <= t || p.startMs >= end) continue
@@ -619,64 +637,70 @@ private fun GuideRow(
                         t = p.endMs
                     }
                     if (t < end) add(Programme(ch.name, "", "", 0f, t, end) to true)
-                }
+                } }
                 shown.forEach { (p, gap) ->
                     val left = x(maxOf(p.startMs, window))
                     val width = x(minOf(p.endMs, end)) - left
                     // The pale highlight only while the guide has the keys; with the groups open, a faint one.
                     val selected = isRow && p.startMs <= at && p.endMs > at
-                    val focused = selected && active
-                    val airing = p.startMs <= now && p.endMs > now
-                    Column(
-                        Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 3.dp, horizontal = 2.dp).clip(shape)
-                            .background(when { focused -> Palette.highlight; selected -> SELECTED_IDLE; airing -> Palette.cellOn; else -> Palette.cell })
-                            .then(
-                                // The part already shown, filled in up to now: lines up down the rows as the time now.
-                                if (airing) Modifier.drawBehind {
-                                    val w = (x(now) - left - 2.dp).toPx().coerceIn(0f, size.width)
-                                    drawRect(if (focused) ELAPSED_ON_HIGHLIGHT else ELAPSED, size = Size(w, size.height))
-                                } else Modifier,
-                            )
-                            .padding(horizontal = 10.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        val cont = if (p.startMs < window && !gap) "‹ " else ""
-                        // Markers for what's still to come: a red dot before a live program, a small NEW after a new one.
-                        val marks = !gap && p.endMs > now
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (marks && p.flags and Programme.LIVE != 0) {
-                            Box(Modifier.size(11.dp).background(LIVE_DOT.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
-                                Box(Modifier.size(7.dp).background(if (focused) LIVE_DOT_ON_HIGHLIGHT else LIVE_DOT, CircleShape))
-                            }
-                            Spacer(Modifier.width(7.dp))
-                        }
-                        Text(
-                            cont + p.title, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false),
-                            color = when {
-                                focused -> if (gap) Palette.onHighlightMuted else Palette.onHighlight
-                                gap || p.endMs <= now -> Palette.dim
-                                else -> Palette.text
-                            },
-                            fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        if (marks && p.flags and Programme.NEW != 0) {
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "NEW", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.75.sp, maxLines = 1,
-                                color = if (focused) Palette.brand else Palette.accent,
-                            )
-                        }
-                        // A reminder is set: an amber bell after the title.
-                        if (!gap && reminded(p)) {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Filled.NotificationsActive, contentDescription = "Reminder set", tint = if (focused) Palette.onHighlight else Palette.amber, modifier = Modifier.size(15.dp))
-                        }
-                        }
-                    }
+                    GuideCell(p, gap, selected, selected && active, left, width, now, window, if (p.startMs <= now && p.endMs > now) x(now) - left - 2.dp else 0.dp, !gap && reminded(p))
                 }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border.copy(alpha = 0.6f)))
+    }
+}
+
+/** One program in a row; [elapsed] is how much of it has been on already. */
+@Composable
+private fun GuideCell(p: Programme, gap: Boolean, selected: Boolean, focused: Boolean, left: Dp, width: Dp, now: Long, window: Long, elapsed: Dp, reminded: Boolean) {
+    val shape = RoundedCornerShape(2.dp)
+    val airing = p.startMs <= now && p.endMs > now
+    Column(
+        Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 3.dp, horizontal = 2.dp).clip(shape)
+            .background(when { focused -> Palette.highlight; selected -> SELECTED_IDLE; airing -> Palette.cellOn; else -> Palette.cell })
+            .then(
+                // The part already shown, filled in up to now: lines up down the rows as the time now.
+                if (airing) Modifier.drawBehind {
+                    val w = elapsed.toPx().coerceIn(0f, size.width)
+                    drawRect(if (focused) ELAPSED_ON_HIGHLIGHT else ELAPSED, size = Size(w, size.height))
+                } else Modifier,
+            )
+            .padding(horizontal = 10.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        val cont = if (p.startMs < window && !gap) "‹ " else ""
+        // Markers for what's still to come: a red dot before a live program, a small NEW after a new one.
+        val marks = !gap && p.endMs > now
+        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (marks && p.flags and Programme.LIVE != 0) {
+            Box(Modifier.size(11.dp).background(LIVE_DOT.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(7.dp).background(if (focused) LIVE_DOT_ON_HIGHLIGHT else LIVE_DOT, CircleShape))
+            }
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(
+            cont + p.title, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false),
+            color = when {
+                focused -> if (gap) Palette.onHighlightMuted else Palette.onHighlight
+                gap || p.endMs <= now -> Palette.dim
+                else -> Palette.text
+            },
+            fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (marks && p.flags and Programme.NEW != 0) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "NEW", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.75.sp, maxLines = 1,
+                color = if (focused) Palette.brand else Palette.accent,
+            )
+        }
+        // A reminder is set: an amber bell after the title.
+        if (reminded) {
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.Filled.NotificationsActive, contentDescription = "Reminder set", tint = if (focused) Palette.onHighlight else Palette.amber, modifier = Modifier.size(15.dp))
+        }
+        }
     }
 }
 
@@ -702,11 +726,7 @@ private fun Rail(menu: List<MenuEntry>, active: MenuEntry, updateAvailable: Bool
 @Composable
 private fun GroupsPanel(groups: List<Category>, pick: Int, current: String, focused: Boolean) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (pick - 3).coerceAtLeast(0))
-    LaunchedEffect(pick) {
-        val first = list.firstVisibleItemIndex
-        val visible = list.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
-        if (pick < first + 1 || pick > first + visible - 2) list.animateScrollToItem((pick - 3).coerceAtLeast(0))
-    }
+    GlideToPick(list, { pick }, 44.dp)
     Row(Modifier.fillMaxHeight()) {
         Column(Modifier.width(GROUPS - 1.dp).fillMaxHeight().padding(top = 28.dp, bottom = 16.dp)) {
             Text("GROUPS", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 20.dp))

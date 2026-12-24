@@ -1,0 +1,4 @@
+# The app's own code, compiled ahead instead of on first use: scrolling is smooth soon after an install or update.
+# (The libraries bring their own.)
+HSPLapp/tvtender/tv/**;->**(**)**
+Lapp/tvtender/tv/**;

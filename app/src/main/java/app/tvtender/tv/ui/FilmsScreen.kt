@@ -313,11 +313,7 @@ private fun Note(text: String) {
 @Composable
 private fun FilmCategories(title: String, groups: List<Category>, pick: Int, focused: Boolean) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (pick - 3).coerceAtLeast(0))
-    LaunchedEffect(pick) {
-        val first = list.firstVisibleItemIndex
-        val visible = list.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
-        if (pick < first + 1 || pick > first + visible - 2) list.animateScrollToItem((pick - 3).coerceAtLeast(0))
-    }
+    GlideToPick(list, { pick }, 44.dp)
     Column(Modifier.width(259.dp).fillMaxHeight().padding(top = 28.dp, bottom = 16.dp)) {
         Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 20.dp))
         Spacer(Modifier.height(14.dp))
