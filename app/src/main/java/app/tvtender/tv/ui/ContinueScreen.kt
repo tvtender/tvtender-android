@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -263,16 +264,13 @@ private fun ContinueGrid(list: List<ContinueItem>, pick: Int, nexts: Map<String,
         val cell = (maxWidth - gap * (CW_COLS - 1)) / CW_COLS
         val rowHeight = cell * 1.5f + caption + rowGap
         val fit = ((maxHeight + rowGap) / rowHeight).toInt().coerceAtLeast(1)
-        LaunchedEffect(pick, fit) {
-            val row = pick / CW_COLS
-            val first = state.firstVisibleItemIndex / CW_COLS
-            if (row < first) state.scrollToItem(row * CW_COLS)
-            else if (row > first + fit - 1) state.scrollToItem((row - fit + 1) * CW_COLS)
-        }
+        GlideToRow(state, CW_COLS, rememberTopRow(pick / CW_COLS, fit))
         LazyVerticalGrid(
             columns = GridCells.Fixed(CW_COLS),
             state = state,
             userScrollEnabled = false,
+            // Room under the last row, so it can come up to the top like any other and none is cut in half.
+            contentPadding = PaddingValues(bottom = (maxHeight - rowHeight * fit + rowGap).coerceAtLeast(0.dp)),
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(rowGap),
             modifier = Modifier.fillMaxSize(),

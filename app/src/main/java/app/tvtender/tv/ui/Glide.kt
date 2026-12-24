@@ -1,10 +1,12 @@
 package app.tvtender.tv.ui
 
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -28,6 +30,38 @@ internal fun glideStep(gap: Float, speed: Float, dt: Float): Pair<Float, Float> 
 internal fun glideGoal(pick: Int, above: Int, count: Int, row: Float, view: Int): Float =
     ((pick - above) * row).coerceIn(0f, (count * row - view).coerceAtLeast(0f))
 
+/** A list or grid seen as rows of one height: what the glide needs to know, in pixels. */
+private class Rows(val state: ScrollableState, val at: () -> Float, val goal: () -> Float, val view: () -> Int, val ready: () -> Boolean, val jumpTo: suspend (Float) -> Unit)
+
+/** Follows the goal for as long as it's called, in one movement; a long way off, it goes there at once. */
+private suspend fun Rows.follow() {
+    fun far() = abs(goal() - at()) > view() * 2
+    snapshotFlow { ready() }.first { it }
+    jumpTo(goal())
+    while (true) {
+        snapshotFlow { abs(goal() - at()) >= 1f }.first { it }
+        if (far()) { jumpTo(goal()); withFrameNanos { }; continue }
+        state.scroll {
+            var pos = at()
+            var speed = 0f
+            var last = withFrameNanos { it }
+            while (!far()) {
+                val time = withFrameNanos { it }
+                // The list changed under us (a refresh): go on from where it is now.
+                if (abs(at() - pos) > 2f) pos = at()
+                val goal = goal()
+                val (gap, v) = glideStep(pos - goal, speed, (time - last) / 1e9f)
+                last = time
+                speed = v
+                if (abs(gap) < 0.5f && abs(v) < 60f) { scrollBy(goal - at()); break }
+                scrollBy(goal + gap - pos)
+                pos = goal + gap
+            }
+        }
+        withFrameNanos { }
+    }
+}
+
 /**
  * Keeps [pick] [above] rows down the list: the list glides under it a row at a time, like TiviMate. It's one
  * movement that follows the pick wherever it goes, so holding Up or Down scrolls steadily (starting a new
@@ -40,33 +74,39 @@ fun GlideToPick(list: LazyListState, pick: () -> Int, rowHeight: Dp, above: Int 
     val row = with(LocalDensity.current) { rowHeight.roundToPx().toFloat() }
     LaunchedEffect(list, key, row) {
         fun view() = list.layoutInfo.viewportSize.height
-        fun goal() = glideGoal(picked(), above, list.layoutInfo.totalItemsCount, row, view())
-        fun at() = list.firstVisibleItemIndex * row + list.firstVisibleItemScrollOffset
-        fun far() = abs(goal() - at()) > view() * 2
-        suspend fun jump() = goal().let { list.scrollToItem((it / row).toInt(), (it % row).toInt()) }
-        snapshotFlow { list.layoutInfo.totalItemsCount > 0 && view() > 0 }.first { it }
-        jump()
-        while (true) {
-            snapshotFlow { abs(goal() - at()) >= 1f }.first { it }
-            if (far()) { jump(); withFrameNanos { }; continue }
-            list.scroll {
-                var pos = at()
-                var speed = 0f
-                var last = withFrameNanos { it }
-                while (!far()) {
-                    val time = withFrameNanos { it }
-                    // The list changed under us (a refresh): go on from where it is now.
-                    if (abs(at() - pos) > 2f) pos = at()
-                    val goal = goal()
-                    val (gap, v) = glideStep(pos - goal, speed, (time - last) / 1e9f)
-                    last = time
-                    speed = v
-                    if (abs(gap) < 0.5f && abs(v) < row) { scrollBy(goal - at()); break }
-                    scrollBy(goal + gap - pos)
-                    pos = goal + gap
-                }
-            }
-            withFrameNanos { }
-        }
+        Rows(
+            list,
+            at = { list.firstVisibleItemIndex * row + list.firstVisibleItemScrollOffset },
+            goal = { glideGoal(picked(), above, list.layoutInfo.totalItemsCount, row, view()) },
+            view = ::view,
+            ready = { list.layoutInfo.totalItemsCount > 0 && view() > 0 },
+            jumpTo = { list.scrollToItem((it / row).toInt(), (it % row).toInt()) },
+        ).follow()
     }
+}
+
+/** The same for a grid of posters: glides so [topRow] is the first row showing. All rows must be equally high. */
+@Composable
+fun GlideToRow(grid: LazyGridState, columns: Int, topRow: Int) {
+    val top by rememberUpdatedState(topRow)
+    LaunchedEffect(grid, columns) {
+        // A row and the space under it, as laid out (the captions' height depends on the text size).
+        fun row() = grid.layoutInfo.let { l -> (l.visibleItemsInfo.firstOrNull()?.size?.height ?: 0) + l.mainAxisItemSpacing }.toFloat().coerceAtLeast(1f)
+        Rows(
+            grid,
+            at = { grid.firstVisibleItemIndex / columns * row() + grid.firstVisibleItemScrollOffset },
+            goal = { top * row() },
+            view = { grid.layoutInfo.viewportSize.height },
+            ready = { grid.layoutInfo.visibleItemsInfo.isNotEmpty() },
+            jumpTo = { grid.scrollToItem((it / row()).toInt() * columns) },
+        ).follow()
+    }
+}
+
+/** The first row showing when [row] is picked and [fit] whole rows fit: moves only as far as it must. */
+@Composable
+fun rememberTopRow(row: Int, fit: Int): Int {
+    val top = remember { intArrayOf(row) }
+    top[0] = top[0].coerceIn((row - fit + 1).coerceAtLeast(0), row)
+    return top[0]
 }

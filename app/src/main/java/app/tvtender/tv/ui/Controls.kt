@@ -1,5 +1,6 @@
 package app.tvtender.tv.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -118,9 +119,25 @@ fun ChannelLogo(ch: Channel, modifier: Modifier) {
         app.tvtender.tv.data.AppTheme.LogoBackground.Dark -> Triple(Color.Black, Palette.border, Palette.muted)
     }
     Box(modifier.clip(shape).background(tile).border(1.dp, frame, shape).padding(2.dp), contentAlignment = Alignment.Center) {
-        if (ch.logo != null) AsyncImage(ch.logo, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-        else Text(ch.name.take(3).uppercase(), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = letters, maxLines = 1)
+        // A logo that won't load: the name's first letters, and it's left alone for a while.
+        var broken by remember(ch.logo) { mutableStateOf(BrokenLogos.has(ch.logo)) }
+        if (ch.logo != null && !broken) AsyncImage(ch.logo, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(), onError = { BrokenLogos.add(ch.logo); broken = true })
+        else Text(logoLetters(ch.name), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = letters, maxLines = 1)
     }
+}
+
+/** Logos that failed to load, and when: asked for again after a few minutes, not every time their row comes by. */
+private object BrokenLogos {
+    private const val AGAIN_MS = 5 * 60_000L
+    private val at = HashMap<String, Long>()
+    fun add(url: String) { at[url] = SystemClock.elapsedRealtime() }
+    fun has(url: String?) = at[url]?.let { SystemClock.elapsedRealtime() - it < AGAIN_MS } == true
+}
+
+/** Up to three letters for a channel without a logo: "US: HBO Zone HD" is HBO, not "US:". */
+internal fun logoLetters(name: String): String {
+    val own = name.substringAfter(':', name).trim().ifEmpty { name.trim() }
+    return own.filter { it.isLetterOrDigit() || it == '&' }.take(3).uppercase().ifEmpty { own.take(3).uppercase() }
 }
 
 /** Light logo tiles: a soft off-white rather than pure white, so a row of them doesn't glare. */

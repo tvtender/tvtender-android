@@ -1,6 +1,7 @@
 package app.tvtender.tv.ui
 
 import android.content.Context
+import android.media.AudioManager
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
@@ -113,7 +114,40 @@ fun tvPlayer(context: Context): ExoPlayer {
                 }
                 override fun onRenderedFirstFrame() { Speed.switchStep("first still picture") }
             })
+            addListener(SoundFocus(context, this))
         }
+}
+
+/**
+ * Asks the TV for the sound whenever the player starts, so music from another app stops. While something else
+ * needs it for a moment (the assistant), the channel goes quiet and keeps playing: pausing live TV would leave
+ * a still picture.
+ */
+@Suppress("DEPRECATION") // the replacement needs Android 8; this does the same on all of them
+private class SoundFocus(context: Context, private val player: Player) : Player.Listener, AudioManager.OnAudioFocusChangeListener {
+    private val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var quietFrom = -1f // the volume to go back to, while quiet
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (!isPlaying || quietFrom >= 0f) return
+        audio?.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+    }
+
+    override fun onAudioFocusChange(change: Int) {
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->
+                if (quietFrom < 0f) { quietFrom = player.volume; player.volume = quietFrom * 0.15f }
+            // Back, or gone for good to something that's now playing over us: be heard again rather than stay quiet.
+            else -> if (quietFrom >= 0f) { player.volume = quietFrom; quietFrom = -1f }
+        }
+    }
+
+    // Stopped (the Home button, or between two channels): the sound is free again.
+    override fun onPlaybackStateChanged(state: Int) {
+        if (state != Player.STATE_IDLE) return
+        onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        audio?.abandonAudioFocus(this)
+    }
 }
 
 /** Video surface that never takes focus: the remote's keys stay with the Compose screen. */

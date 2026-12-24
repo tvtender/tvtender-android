@@ -297,7 +297,7 @@ private fun Banner(channel: Channel, guide: NowNext?, error: String?, modifier: 
                     }
                     if (p.endMs > now) {
                         Spacer(Modifier.width(12.dp))
-                        Text("${((p.endMs - now) / 60_000).coerceAtLeast(1)} min left", fontSize = 14.sp, color = Palette.muted)
+                        Text("${minutes(p.endMs - now)} left", fontSize = 14.sp, color = Palette.muted)
                     }
                     guide.next?.let {
                         Spacer(Modifier.width(28.dp))

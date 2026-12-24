@@ -184,7 +184,7 @@ private sealed interface Screen {
     data object Setup : Screen
     data object Loading : Screen
     /** The guide: the app's home. [panel] opens it with the groups (or menu) showing. */
-    data class Home(val lineup: Lineup, val category: String? = null, val channel: Int? = null, val panel: Panel = Panel.None) : Screen
+    data class Home(val lineup: Lineup, val category: String? = null, val channel: Int? = null, val panel: Panel = Panel.None, val entry: app.tvtender.tv.ui.MenuEntry? = null) : Screen
     /** [list] is what Up/Down moves through: the group (or favourites) the channel was picked from. */
     data class Playing(val lineup: Lineup, val list: List<Channel>, val channel: Channel, val category: String, val back: Screen? = null) : Screen
     /** Settings, on [start] ("sports"; [league] for its teams), going back to [back] (else the menu). */
@@ -554,7 +554,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             screen = Screen.Setup
         }
         // Keyed without the lineup, so a fresh channel list arriving keeps the selection where it is.
-        is Screen.Home -> key(s.category, s.channel, s.panel) {
+        is Screen.Home -> key(s.category, s.channel, s.panel, s.entry) {
             val l = login ?: return
             val x = remember(l) { Xtream(l) }
             HomeScreen(
@@ -568,6 +568,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                 startCategory = s.category,
                 startChannel = s.channel,
                 startPanel = s.panel,
+                startEntry = s.entry,
                 player = player,
                 previewUrl = x::streamUrl,
                 onPlay = { ch, list, category -> screen = Screen.Playing(s.lineup, list, ch, category) },
@@ -600,7 +601,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             FilmsScreen(
                 lib, store, s.category, s.film,
                 onOpen = { f, cat -> returnTo = null; screen = Screen.FilmPage(s.lineup, f, cat) },
-                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
+                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu, entry = app.tvtender.tv.ui.MenuEntry.Films) },
             )
         }
         is Screen.FilmPage -> key(s.film.id) {
@@ -631,7 +632,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             FilmsScreen(
                 lib, store, s.category, s.series,
                 onOpen = { f, cat -> returnTo = null; screen = Screen.SeriesPage(s.lineup, f, cat) },
-                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
+                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu, entry = app.tvtender.tv.ui.MenuEntry.Series) },
             )
         }
         is Screen.SeriesPage -> key(s.series.id) {
@@ -686,7 +687,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                     else Screen.FilmPage(s.lineup, c.title, c.title.categoryId)
                 },
                 onRemove = { c -> if (c.isSeries) showProgress?.remove(c.title.id) else filmProgress?.clear(c.title.id); syncWatchNext() },
-                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
+                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu, entry = app.tvtender.tv.ui.MenuEntry.Continue) },
             )
         }
         is Screen.Sports -> {
@@ -709,7 +710,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                     teamsChanged++
                 },
                 onChangeTeams = { league -> screen = Screen.Settings(s.lineup, "sports", league, back = s.copy(spot = null)) },
-                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu) },
+                onBack = { screen = Screen.Home(s.lineup, panel = Panel.Menu, entry = app.tvtender.tv.ui.MenuEntry.Sports) },
             )
         }
         is Screen.Settings -> {
@@ -725,7 +726,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
                         setupError = null
                         screen = Screen.Setup
                     },
-                    onBack = { screen = s.back?.withLineup(s.lineup) ?: Screen.Home(s.lineup, panel = Panel.Menu) },
+                    onBack = { screen = s.back?.withLineup(s.lineup) ?: Screen.Home(s.lineup, panel = Panel.Menu, entry = app.tvtender.tv.ui.MenuEntry.Settings) },
                     update = update,
                     versions = serverVersions,
                     startCategory = s.start,
@@ -743,7 +744,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             programmes = { ch -> fullGuide?.programmes(ch).orEmpty() },
             onPlay = { ch -> screen = playOwnGroup(s.lineup, ch) },
             onGuide = { ch -> screen = Screen.Home(s.lineup, ch.categoryId, ch.id) },
-            onBack = { screen = Screen.Home(s.lineup, s.category, s.channel, Panel.Menu) },
+            onBack = { screen = Screen.Home(s.lineup, s.category, s.channel, Panel.Menu, app.tvtender.tv.ui.MenuEntry.Search) },
             initialQuery = s.query,
             titles = if (hasFilms || hasSeries) {
                 {

@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -93,7 +94,7 @@ const val ALL = "all"
 /** What's open over the guide. Back (or Left at the guide's left edge) opens the next one; Back on the menu leaves the app. */
 enum class Panel { None, Groups, Menu }
 
-private enum class MenuEntry(val label: String, val icon: ImageVector) {
+enum class MenuEntry(val label: String, val icon: ImageVector) {
     Favourites("Favorites", Icons.Filled.Star),
     Continue("Continue watching", Icons.Filled.History),
     Search("Search", Icons.Filled.Search),
@@ -144,6 +145,8 @@ fun HomeScreen(
     startCategory: String? = null,
     startChannel: Int? = null,
     startPanel: Panel = Panel.None,
+    /** The menu entry to start on: the screen just left. */
+    startEntry: MenuEntry? = null,
     player: ExoPlayer? = null,
     previewUrl: ((Channel) -> String)? = null,
     onPlay: (channel: Channel, list: List<Channel>, category: String) -> Unit = { _, _, _ -> },
@@ -218,8 +221,9 @@ fun HomeScreen(
 
     var panel by remember { mutableStateOf(startPanel) }
     // The groups list follows the group showing; the menu remembers its entry, not its place (entries come and go).
-    fun groupPick() = groups.indexOfFirst { it.id == group }.coerceAtLeast(0)
-    var menuPick by remember { mutableStateOf(if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv) }
+    var aim by remember { mutableStateOf<String?>(null) } // a held Up or Down in the groups: the guide follows when it stops
+    fun groupPick() = groups.indexOfFirst { it.id == (aim ?: group) }.coerceAtLeast(0)
+    var menuPick by remember { mutableStateOf(startEntry?.takeIf { it in menu } ?: if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv) }
     fun menuMove(by: Int) { menuPick = menu[(menu.indexOf(menuPick).coerceAtLeast(0) + by).coerceIn(0, menu.lastIndex)] }
     // OK went down in the guide itself. The press that picked a group or a menu entry ends here too, and must do nothing more.
     var okDown by remember { mutableStateOf(false) }
@@ -265,6 +269,19 @@ fun HomeScreen(
         group = id
         row = channelsIn(id).indexOfFirst { it.id == keep }.coerceAtLeast(0)
         topRow = row
+    }
+    fun settleGroup() { aim?.let(::showGroup); aim = null }
+    fun moveGroup(by: Int) { aim = groups[(groupPick() + by).coerceIn(0, groups.lastIndex)].id }
+    val settle by rememberUpdatedState({ settleGroup() })
+    LaunchedEffect(Unit) {
+        var last = 0L
+        snapshotFlow { aim }.collectLatest {
+            if (it == null) return@collectLatest
+            val quick = SystemClock.uptimeMillis() - last < SETTLE_MS
+            last = SystemClock.uptimeMillis()
+            if (quick) delay(SETTLE_MS)
+            settle()
+        }
     }
     fun keepVisible(start: Long, end: Long) {
         val w = windowStart + windowShift * HALF_HOUR
@@ -319,7 +336,7 @@ fun HomeScreen(
     BackHandler {
         when (panel) {
             Panel.None -> panel = Panel.Groups
-            Panel.Groups -> { menuPick = menuStart(); panel = Panel.Menu }
+            Panel.Groups -> { settleGroup(); menuPick = menuStart(); panel = Panel.Menu }
             Panel.Menu -> (context as? Activity)?.finish()
         }
     }
@@ -394,12 +411,12 @@ fun HomeScreen(
                         else -> false
                     }
                     Panel.Groups -> when (e.key) {
-                        Key.DirectionUp -> { showGroup(groups[(groupPick() - 1).coerceAtLeast(0)].id); true }
-                        Key.DirectionDown -> { showGroup(groups[(groupPick() + 1).coerceAtMost(groups.lastIndex)].id); true }
-                        Key.ChannelUp, Key.PageUp -> { showGroup(groups[(groupPick() - 8).coerceAtLeast(0)].id); true }
-                        Key.ChannelDown, Key.PageDown -> { showGroup(groups[(groupPick() + 8).coerceAtMost(groups.lastIndex)].id); true }
-                        Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { panel = Panel.None; true }
-                        Key.DirectionLeft, Key.Menu -> { menuPick = menuStart(); panel = Panel.Menu; true }
+                        Key.DirectionUp -> { moveGroup(-1); true }
+                        Key.DirectionDown -> { moveGroup(1); true }
+                        Key.ChannelUp, Key.PageUp -> { moveGroup(-8); true }
+                        Key.ChannelDown, Key.PageDown -> { moveGroup(8); true }
+                        Key.DirectionRight, Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { settleGroup(); panel = Panel.None; true }
+                        Key.DirectionLeft, Key.Menu -> { settleGroup(); menuPick = menuStart(); panel = Panel.Menu; true }
                         else -> false
                     }
                     Panel.Menu -> when (e.key) {
@@ -432,7 +449,7 @@ fun HomeScreen(
         val active = if (group == FAVOURITES) MenuEntry.Favourites else MenuEntry.LiveTv
         if (shift > 0.dp) Row(Modifier.fillMaxHeight().offset(x = shift - RAIL - GROUPS).background(Palette.bg)) {
             Rail(menu, active, updateAvailable)
-            GroupsPanel(groups, groupPick(), group, focused = panel == Panel.Groups)
+            GroupsPanel(groups, groupPick(), aim ?: group, focused = panel == Panel.Groups)
         }
         // The menu: the icon rail widens into a card (its icons stay where they were), over everything dimmed.
         val menuOpen = panel == Panel.Menu
@@ -501,7 +518,7 @@ private fun Top(
                             Box(Modifier.fillMaxHeight().fillMaxWidth(selected.progressAt(now)).background(Palette.accent))
                         }
                         Spacer(Modifier.width(12.dp))
-                        Text("${((selected.endMs - now) / 60_000).coerceAtLeast(1)} min left", fontSize = 14.sp, color = Palette.muted)
+                        Text("${minutes(selected.endMs - now)} left", fontSize = 14.sp, color = Palette.muted)
                     } else {
                         Text("Starts in ${minutes(selected.startMs - now)}", fontSize = 14.sp, color = Palette.muted)
                         if (channel != null && hasReminder(channel, selected)) Text("  ·  Reminder set", fontSize = 14.sp, color = Palette.amber)
@@ -530,9 +547,10 @@ private fun Top(
     }
 }
 
-private fun minutes(ms: Long): String {
+/** "25 min", "2 h" or "2 h 58 min". */
+internal fun minutes(ms: Long): String {
     val m = (ms / 60_000).coerceAtLeast(1)
-    return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
+    return when { m < 60 -> "$m min"; m % 60 == 0L -> "${m / 60} h"; else -> "${m / 60} h ${m % 60} min" }
 }
 
 
@@ -630,8 +648,8 @@ private fun GuideRow(
                 // Programmes in the window, with any gap in the guide filled by a cell showing the channel's name.
                 val shown = remember(ch, progs, window) { buildList {
                     var t = window
-                    for (p in progs.sortedBy { it.startMs }) {
-                        if (p.endMs <= t || p.startMs >= end) continue
+                    for (p in progs.filter { it.endMs > window && it.startMs < end }.sortedBy { it.startMs }) {
+                        if (p.endMs <= t) continue
                         if (p.startMs > t) add(Programme(ch.name, "", "", 0f, t, p.startMs) to true)
                         add(p to false)
                         t = p.endMs
@@ -656,9 +674,11 @@ private fun GuideRow(
 private fun GuideCell(p: Programme, gap: Boolean, selected: Boolean, focused: Boolean, left: Dp, width: Dp, now: Long, window: Long, elapsed: Dp, reminded: Boolean) {
     val shape = RoundedCornerShape(2.dp)
     val airing = p.startMs <= now && p.endMs > now
-    Column(
-        Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 3.dp, horizontal = 2.dp).clip(shape)
-            .background(when { focused -> Palette.highlight; selected -> SELECTED_IDLE; airing -> Palette.cellOn; else -> Palette.cell })
+    // One of these for every program on screen: as few layers as it can be, so new rows are ready in time.
+    Row(
+        Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 3.dp, horizontal = 2.dp)
+            .then(if (airing) Modifier.clip(shape) else Modifier)
+            .background(when { focused -> Palette.highlight; selected -> SELECTED_IDLE; airing -> Palette.cellOn; else -> Palette.cell }, shape)
             .then(
                 // The part already shown, filled in up to now: lines up down the rows as the time now.
                 if (airing) Modifier.drawBehind {
@@ -667,17 +687,18 @@ private fun GuideCell(p: Programme, gap: Boolean, selected: Boolean, focused: Bo
                 } else Modifier,
             )
             .padding(horizontal = 10.dp),
-        verticalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         val cont = if (p.startMs < window && !gap) "‹ " else ""
         // Markers for what's still to come: a red dot before a live program, a small NEW after a new one.
         val marks = !gap && p.endMs > now
-        Row(verticalAlignment = Alignment.CenterVertically) {
         if (marks && p.flags and Programme.LIVE != 0) {
-            Box(Modifier.size(11.dp).background(LIVE_DOT.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(7.dp).background(if (focused) LIVE_DOT_ON_HIGHLIGHT else LIVE_DOT, CircleShape))
-            }
-            Spacer(Modifier.width(7.dp))
+            Spacer(
+                Modifier.padding(end = 7.dp).size(11.dp).drawBehind {
+                    drawCircle(LIVE_DOT.copy(alpha = 0.18f))
+                    drawCircle(if (focused) LIVE_DOT_ON_HIGHLIGHT else LIVE_DOT, radius = 3.5.dp.toPx())
+                },
+            )
         }
         Text(
             cont + p.title, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false),
@@ -689,9 +710,8 @@ private fun GuideCell(p: Programme, gap: Boolean, selected: Boolean, focused: Bo
             fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         if (marks && p.flags and Programme.NEW != 0) {
-            Spacer(Modifier.width(8.dp))
             Text(
-                "NEW", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.75.sp, maxLines = 1,
+                "NEW", modifier = Modifier.padding(start = 8.dp), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.75.sp, maxLines = 1,
                 color = if (focused) Palette.brand else Palette.accent,
             )
         }
@@ -699,7 +719,6 @@ private fun GuideCell(p: Programme, gap: Boolean, selected: Boolean, focused: Bo
         if (reminded) {
             Spacer(Modifier.width(6.dp))
             Icon(Icons.Filled.NotificationsActive, contentDescription = "Reminder set", tint = if (focused) Palette.onHighlight else Palette.amber, modifier = Modifier.size(15.dp))
-        }
         }
     }
 }

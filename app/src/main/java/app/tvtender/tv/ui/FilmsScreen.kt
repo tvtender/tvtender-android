@@ -7,6 +7,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -382,17 +383,14 @@ private fun PosterGrid(films: List<Film>, pick: Int, active: Boolean, wide: Bool
         val cell = if (wide) byWidth else minOf(byWidth, byHeight)
         val rowHeight = cell * 1.5f + caption + rowGap
         val fit = ((maxHeight + rowGap) / rowHeight).toInt().coerceAtLeast(1)
-        // Keep the focused row wholly in view.
-        LaunchedEffect(pick, fit) {
-            val row = pick / COLS
-            val first = state.firstVisibleItemIndex / COLS
-            if (row < first) state.scrollToItem(row * COLS)
-            else if (row > first + fit - 1) state.scrollToItem((row - fit + 1) * COLS)
-        }
+        // The focused row stays wholly in view.
+        GlideToRow(state, COLS, rememberTopRow(pick / COLS, fit))
         LazyVerticalGrid(
             columns = GridCells.Fixed(COLS),
             state = state,
             userScrollEnabled = false,
+            // Room under the last row, so it can come up to the top like any other and none is cut in half.
+            contentPadding = PaddingValues(bottom = (maxHeight - rowHeight * fit + rowGap).coerceAtLeast(0.dp)),
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(rowGap),
             modifier = Modifier.width(cell * COLS + gap * (COLS - 1)).fillMaxHeight(),
