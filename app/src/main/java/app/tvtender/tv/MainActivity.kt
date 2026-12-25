@@ -39,6 +39,8 @@ import app.tvtender.tv.data.GuideCache
 import app.tvtender.tv.data.Speed
 import app.tvtender.tv.data.TvPrefs
 import app.tvtender.tv.data.Updates
+import app.tvtender.tv.data.Rest
+import app.tvtender.tv.data.Watching
 import app.tvtender.tv.data.FoundServer
 import app.tvtender.tv.data.FullGuide
 import app.tvtender.tv.data.LineupCache
@@ -69,6 +71,12 @@ class MainActivity : ComponentActivity() {
     /** A Continue watching title chosen on the TV's home screen (Watch Next), to play once the channels are in. */
     private val resume = mutableStateOf<String?>(null)
 
+    /** Every button counts as someone watching ("Still watching?"). */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        Rest.lastKeyAt = android.os.SystemClock.elapsedRealtime()
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -83,6 +91,8 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.TEST_LOGIN) takeTestLogin()
         app.tvtender.tv.data.GuideLook.load(this)
         app.tvtender.tv.data.AppTheme.load(this)
+        Watching.load(this)
+        Rest.lastKeyAt = android.os.SystemClock.elapsedRealtime()
         // Debug and test builds only: any app on the TV could send that command.
         val screen = if (BuildConfig.DEBUG || BuildConfig.TEST_LOGIN) intent.getStringExtra("screen") else null
         // Only when the TV's home screen has just asked for it: Android hands the same command over again when it
@@ -176,6 +186,8 @@ private const val RETRY_MS = 60_000L
 /** After a refused login: each try counts as a failed login, and older servers shut out the whole home after 20 in 15 minutes. */
 private const val REFUSED_RETRY_MS = 10 * 60_000L
 private const val UPDATE_CHECK_MS = 12 * 60 * 60_000L
+/** Test builds ask "Still watching?" after seconds instead of hours (2 hours: 20 seconds). */
+private val ASK_SPEED = if (BuildConfig.TEST_LOGIN) 360L else 1L
 
 /** Everything this TV may watch, as the server sent it. */
 private data class Lineup(val categories: List<Category>, val channels: List<Channel>)
@@ -245,6 +257,7 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     // opens more than one stream (providers often allow only one or two at once).
     val player = remember { tvPlayer(context) }
     DisposableEffect(player) { onDispose { player.release() } }
+    LaunchedEffect(player, Watching.audio, Watching.subtitles) { Watching.applyTo(player) }
     // A newer app, checked at start and twice a day: offered in Settings, flagged in the home menu.
     var update by remember { mutableStateOf<Updates.Available?>(null) }
     LaunchedEffect(Unit) {
@@ -379,19 +392,75 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
         val c = (m + t).firstOrNull { it.key == key }
         if (c != null) playContinue(lineup, c, false) else screen = Screen.Continue(lineup)
     }
+    // The sleep timer and "Still watching?": a card first, then the picture stops until a button is pressed.
+    var ask by remember { mutableStateOf<Rest.Step.Ask?>(null) }
+    var resting by remember { mutableStateOf<Rest.Step.Stop?>(null) }
+    var due by remember { mutableStateOf<app.tvtender.tv.data.Reminder?>(null) } // a reminder's card, see below
+    var eaten by remember { mutableStateOf<Key?>(null) } // the button that answered the card: its key-up is taken too
+    fun keepWatching() {
+        if (ask?.sleepTimer == true) Rest.sleepAt = null
+        ask = null
+    }
+    fun rest(why: Rest.Step.Stop) {
+        // Back to this spot afterward: the channel on now, or this far into the movie.
+        val at = player.currentPosition
+        screen = when (val s = screen) {
+            is Screen.Playing -> s.lineup.channels.firstOrNull { it.id == prefs?.lastChannel }?.let { s.copy(channel = it) } ?: s
+            is Screen.FilmPlaying -> s.copy(startMs = at)
+            is Screen.EpisodePlaying -> s.copy(startMs = at)
+            else -> s
+        }
+        ask = null
+        due = null
+        Rest.sleepAt = null
+        resting = why
+        player.stop()
+    }
     // Programme reminders: a minute before one starts, a card asks to switch to it. Only while the app is
     // open and in front; nothing pops up over other apps.
     val reminders = remember(login) { login?.let { app.tvtender.tv.data.Reminders(context, it.username) } }
-    var due by remember { mutableStateOf<app.tvtender.tv.data.Reminder?>(null) }
     var duePick by remember { mutableStateOf(0) }
     var dueKeyDown by remember { mutableStateOf(false) } // a key went down while the card showed (so its key-up is meant for it)
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val lifeState by lifecycle.currentStateFlow.collectAsState()
     val inFront = lifeState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
     val hasLineup = screen.lineupOrNull() != null
-    LaunchedEffect(reminders, inFront, hasLineup, due, reminders?.all?.size) {
+    LaunchedEffect(inFront) {
+        if (!inFront) { ask = null; return@LaunchedEffect }
+        while (true) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            Rest.tick = now
+            if (resting == null) {
+                val s = screen
+                // The guide's and Sports' preview is watching too; a paused movie isn't.
+                val watching = (s is Screen.Playing || s is Screen.Home || s is Screen.Sports || s is Screen.FilmPlaying || s is Screen.EpisodePlaying) && player.playWhenReady
+                when (val step = Rest.step(now, Rest.lastKeyAt, Rest.sleepAt, Watching.askHours * 60 * 60_000L / ASK_SPEED, watching)) {
+                    Rest.Step.Carry -> ask = null
+                    is Rest.Step.Ask -> ask = step
+                    is Rest.Step.Stop -> rest(step)
+                }
+            }
+            kotlinx.coroutines.delay(if (ask != null) 500 else 2_000)
+        }
+    }
+    // Home and back, or the TV was turned off and on: straight back to what was playing.
+    var wasAway by remember { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { wasAway = true }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) {
+        if (wasAway) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            wasAway = false
+            resting = null
+            Rest.lastKeyAt = now
+            Rest.sleepAt?.let { if (it <= now) Rest.sleepAt = null } // last night's timer
+        }
+    }
+    // Out of the video: menus don't stay at a movie's 24 pictures a second.
+    val inVideo = resting == null && (inPlayer || screen is Screen.Playing)
+    LaunchedEffect(inVideo) { if (!inVideo) (context as? android.app.Activity)?.let { app.tvtender.tv.ui.releaseFrameRate(it) } }
+    LaunchedEffect(reminders, inFront, hasLineup, due, resting, reminders?.all?.size) {
         val r = reminders ?: return@LaunchedEffect
-        if (!inFront || !hasLineup || due != null) return@LaunchedEffect
+        if (!inFront || !hasLineup || due != null || resting != null) return@LaunchedEffect
         while (true) {
             val now = System.currentTimeMillis()
             r.dropEnded(now)
@@ -499,8 +568,13 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
     // The reminder card has every key while it shows; the screen behind keeps its focus.
     Box(
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->
-            if (due == null) return@onPreviewKeyEvent false
             val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
+            if (eaten != null && e.key == eaten) { if (!down) eaten = null; return@onPreviewKeyEvent true }
+            if (ask != null) {
+                if (down) { eaten = e.key; keepWatching() }
+                return@onPreviewKeyEvent true
+            }
+            if (due == null) return@onPreviewKeyEvent false
             if (down) dueKeyDown = true
             when (e.key) {
                 Key.DirectionLeft -> if (down) duePick = 0
@@ -512,7 +586,9 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             true
         },
     ) {
-    when (val s = screen) {
+    val stopped = resting
+    if (stopped != null) app.tvtender.tv.ui.RestScreen(stopped.sleepTimer) { resting = null }
+    else when (val s = screen) {
         Screen.Setup -> SetupScreen(
             scanning = scanning,
             found = found,
@@ -781,7 +857,8 @@ private fun App(store: LoginStore, resumeKey: String? = null, onResumed: () -> U
             )
         }
     }
-    due?.let { d ->
+    ask?.let { app.tvtender.tv.ui.RestCard(it, Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 75.dp)) }
+    due?.takeIf { ask == null }?.let { d ->
         val lineup = screen.lineupOrNull()
         val ch = lineup?.channels?.firstOrNull { it.id == d.channelId }
         if (ch != null) {
@@ -881,6 +958,7 @@ private fun DemoPlayer(filesDir: java.io.File, overlay: Overlay, stuck: Boolean 
     val context = androidx.compose.ui.platform.LocalContext.current
     val player = remember { tvPlayer(context) }
     DisposableEffect(player) { onDispose { player.release() } }
+    LaunchedEffect(player) { Watching.applyTo(player) }
     val channels = Demo.channels.filter { it.categoryId != "fav" }
     PlayerScreen(
         channels, channels[2], player,

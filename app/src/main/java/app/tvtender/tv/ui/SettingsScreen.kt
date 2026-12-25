@@ -60,10 +60,11 @@ import androidx.tv.material3.Text
 import app.tvtender.tv.data.GuideLook
 import app.tvtender.tv.data.StartOnBoot
 import app.tvtender.tv.data.Updates
+import app.tvtender.tv.data.Watching
 import kotlinx.coroutines.launch
 
 /** Settings' pages, in the order of the list on the left. */
-private enum class Category(val label: String) { General("General"), Guide("Guide"), Sports("Sports"), Appearance("Appearance"), About("About") }
+private enum class Category(val label: String) { General("General"), Watching("Watching"), Guide("Guide"), Sports("Sports"), Appearance("Appearance"), About("About") }
 
 /** Settings → Sports: the team list (loaded when the page opens), this TV's own picks and where to keep them. */
 class SportsPicker(
@@ -79,7 +80,7 @@ class SportsPicker(
  * Settings: categories down the left, the chosen one's settings on the right (like the guide's groups). Up/Down in
  * the list shows each page as you go; Right or OK goes into it, Left or Back comes back to the list, Back again
  * closes Settings. An update waiting opens on About with its button ready, since that's usually why someone came.
- * [startCategory] ("general", "guide", "sports", "appearance", "about") opens on that page; Sports shows only with [sports]
+ * [startCategory] ("general", "watching", "guide", "sports", "appearance", "about") opens on that page; Sports shows only with [sports]
  * (a server that has it), and opens straight into its teams.
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class) // focusProperties.enter
@@ -105,6 +106,7 @@ fun SettingsScreen(
     val listFocus = remember { FocusRequester() }
     val paneFocus = remember { FocusRequester() } // the first button of the page showing
     val focusManager = LocalFocusManager.current
+    var pickList by remember { mutableStateOf<PickList?>(null) } // a list to choose from, over the page
     LaunchedEffect(inPane, cat, confirm) { runCatching { if (inPane) paneFocus.requestFocus() else listFocus.requestFocus() } }
     BackHandler {
         when {
@@ -115,6 +117,7 @@ fun SettingsScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxSize().background(Palette.bg)) {
         Column(
             Modifier.width(300.dp).fillMaxHeight().padding(top = 48.dp, bottom = 24.dp)
@@ -168,6 +171,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
             when (cat) {
                 Category.General -> StartOnBootSection(paneFocus)
+                Category.Watching -> WatchingSection(paneFocus) { pickList = it }
                 Category.Guide -> GuideNamesSection(paneFocus)
                 Category.Sports -> sports?.let { SportsSection(it, paneFocus, inPane) { inPane = false } }
                 Category.Appearance -> AppearanceSection(paneFocus)
@@ -175,7 +179,128 @@ fun SettingsScreen(
             }
         }
     }
+    pickList?.let { l -> PickListOverlay(l) { pickList = null; runCatching { l.from.requestFocus() } } }
+    }
 }
+
+/** Something to choose from a list: [from] is the button that opened it, which gets focus back. */
+private class PickList(val title: String, val options: List<String>, val selected: Int, val from: FocusRequester, val onPick: (Int) -> Unit)
+
+/** The list over the page, on the right. It has every key itself, so focus can't wander off to the page behind. */
+@Composable
+private fun PickListOverlay(list: PickList, onClose: () -> Unit) {
+    var pick by remember { mutableStateOf(list.selected.coerceAtLeast(0)) }
+    var okDown by remember { mutableStateOf(false) } // the OK that opened the list doesn't choose from it
+    val focus = remember { FocusRequester() }
+    val scroll = androidx.compose.foundation.lazy.rememberLazyListState((pick - 4).coerceAtLeast(0))
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(pick) {
+        val shown = scroll.layoutInfo.visibleItemsInfo
+        val whole = shown.filter { it.offset >= 0 && it.offset + it.size <= scroll.layoutInfo.viewportEndOffset }.map { it.index }
+        if (whole.isNotEmpty() && pick !in whole) scroll.scrollToItem(if (pick < whole.first()) pick else pick - whole.size + 1)
+    }
+    BackHandler(onBack = onClose)
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.CenterEnd) {
+        Column(
+            Modifier.width(360.dp).fillMaxHeight().background(Palette.panel)
+                .onPreviewKeyEvent {
+                    if (it.key == Key.DirectionCenter || it.key == Key.Enter || it.key == Key.NumPadEnter) {
+                        if (it.type == KeyEventType.KeyDown) { if (it.nativeKeyEvent.repeatCount == 0) okDown = true }
+                        else if (okDown) { list.onPick(pick); onClose() }
+                        return@onPreviewKeyEvent true
+                    }
+                    if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (it.key) {
+                        Key.DirectionUp -> pick = (pick - 1).coerceAtLeast(0)
+                        Key.DirectionDown -> pick = (pick + 1).coerceAtMost(list.options.lastIndex)
+                        Key.DirectionLeft -> onClose()
+                        Key.DirectionRight -> {}
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                }
+                .focusRequester(focus).focusable().padding(top = 40.dp, start = 16.dp, end = 16.dp, bottom = 16.dp),
+        ) {
+            Text(list.title.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.muted, letterSpacing = 1.sp, modifier = Modifier.padding(start = 14.dp, bottom = 14.dp))
+            androidx.compose.foundation.lazy.LazyColumn(state = scroll) {
+                items(list.options.size) { i ->
+                    val on = i == pick
+                    Row(
+                        Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(2.dp)).background(if (on) Palette.highlight else Color.Transparent).padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(list.options[i], fontSize = 16.sp, color = onFocus(on), modifier = Modifier.weight(1f))
+                        if (i == list.selected) Text("✓", fontSize = 15.sp, color = if (on) Palette.onHighlight else Palette.accent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A setting's name and what it does, above its buttons. */
+@Composable
+private fun SettingTitle(title: String, about: String) {
+    Text(title, fontSize = 18.sp, color = Palette.text)
+    Spacer(Modifier.height(4.dp))
+    Text(about, fontSize = 14.sp, color = Palette.muted)
+    Spacer(Modifier.height(14.dp))
+}
+
+/** Watching: languages, stopping by itself, and matching the TV to the video. */
+@Composable
+private fun WatchingSection(focus: FocusRequester, onPickList: (PickList) -> Unit) {
+    val context = LocalContext.current
+    val codes = remember { Watching.languages() }
+    val names = remember { codes.map(Watching::languageName) }
+    SettingTitle("Audio language", "Used when a channel or movie has it. You can still change it while watching.")
+    LanguageButton("Audio language", "As the channel sends it", Watching.audio, codes, names, focus, onPickList) { Watching.setAudio(context, it) }
+    Spacer(Modifier.height(36.dp))
+    val subtitles = remember { FocusRequester() }
+    SettingTitle("Always show subtitles", "On every channel and movie that has them. When off, turn them on while watching.")
+    LanguageButton("Always show subtitles", "Off", Watching.subtitles, codes, names, subtitles, onPickList) { Watching.setSubtitles(context, it) }
+    Spacer(Modifier.height(36.dp))
+    // Read so the time left stays right while this page is open.
+    app.tvtender.tv.data.Rest.tick
+    val left = app.tvtender.tv.data.Rest.sleepLabel(android.os.SystemClock.elapsedRealtime())
+    val timer = remember { FocusRequester() }
+    SettingTitle("Sleep timer", "Stops the picture after a while, once. Set it again whenever you want it.")
+    ChoiceButton(if (left == "Off") "Off" else "On · $left", false, null, {
+        val choices = app.tvtender.tv.data.Rest.SLEEP_CHOICES
+        onPickList(PickList("Sleep timer", choices.map(app.tvtender.tv.data.Rest::lengthLabel), if (left == "Off") 0 else -1, timer) {
+            app.tvtender.tv.data.Rest.sleepIn(choices[it], android.os.SystemClock.elapsedRealtime())
+        })
+    }, Modifier.focusRequester(timer), opensList = true)
+    Spacer(Modifier.height(36.dp))
+    SettingTitle("Ask “Still watching?”", "When nobody has pressed a button for this long. Without an answer it stops, so the TV can go to sleep.")
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Watching.ASK_CHOICES.forEach { h -> ChoiceButton(if (h == 0) "Never" else "$h hours", h == Watching.askHours, null, { Watching.setAskHours(context, h) }) }
+    }
+    Spacer(Modifier.height(36.dp))
+    val rates = remember { (context as? android.app.Activity)?.let { screenRates(it).second.size } ?: 0 }
+    SettingTitle(
+        "Match the frame rate",
+        if (rates > 1) "Smoother motion, most of all in movies. The screen goes black for a moment when the TV switches."
+        else "Smoother motion on TVs that can switch. This one only has a single frame rate, so it makes no difference here.",
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Watching.FrameRate.entries.forEach { r ->
+            ChoiceButton(r.label, r == Watching.frameRate, null, {
+                Watching.setFrameRate(context, r)
+                if (r == Watching.FrameRate.Off) (context as? android.app.Activity)?.let { releaseFrameRate(it, always = true) }
+            })
+        }
+    }
+}
+
+/** The chosen language on a button that opens the list; the first entry, [none], is no preference. */
+@Composable
+private fun LanguageButton(
+    title: String, none: String, code: String?, codes: List<String>, names: List<String>, focus: FocusRequester,
+    onPickList: (PickList) -> Unit, onPick: (String?) -> Unit,
+) = ChoiceButton(code?.let(Watching::languageName) ?: none, false, null, {
+    onPickList(PickList(title, listOf(none) + names, codes.indexOf(code) + 1, focus) { onPick(if (it == 0) null else codes[it - 1]) })
+}, Modifier.focusRequester(focus), opensList = true)
 
 /** About: what this TV is connected to, an update when there is one, and setting the TV up again (confirmed first). */
 @Composable
@@ -280,9 +405,9 @@ private fun AppearanceSection(focus: FocusRequester) {
     }
 }
 
-/** One option in a row of choices: the chosen one has an accent outline and a tick; [dot] shows a colour. */
+/** One option in a row of choices: the chosen one has an accent outline and a tick; [dot] shows a colour. [opensList]: a › instead of choices beside it. */
 @Composable
-private fun ChoiceButton(label: String, selected: Boolean, dot: Color?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ChoiceButton(label: String, selected: Boolean, dot: Color?, onClick: () -> Unit, modifier: Modifier = Modifier, opensList: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(2.dp)
     Row(
@@ -299,6 +424,7 @@ private fun ChoiceButton(label: String, selected: Boolean, dot: Color?, onClick:
         if (dot != null) { Box(Modifier.size(12.dp).clip(CircleShape).background(dot)); Spacer(Modifier.width(10.dp)) }
         Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = if (focused) Palette.onHighlight else Palette.text)
         if (selected) { Spacer(Modifier.width(10.dp)); Text("✓", fontSize = 15.sp, color = if (focused) Palette.onHighlight else Palette.accent) }
+        if (opensList) { Spacer(Modifier.width(10.dp)); Text("›", fontSize = 17.sp, color = if (focused) Palette.onHighlight else Palette.muted) }
     }
 }
 

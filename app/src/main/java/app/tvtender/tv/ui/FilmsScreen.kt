@@ -506,7 +506,7 @@ fun FilmDetailsScreen(
 
 // ---------- Playing a film ----------
 
-private enum class FilmPanel { None, Pick, Audio, Subtitles }
+private enum class FilmPanel { None, Pick, Audio, Subtitles, Sleep }
 
 /**
  * A film playing full screen on the app's one player. OK pauses and plays, Left/Right skip back and forward
@@ -580,6 +580,7 @@ fun FilmPlayerScreen(
     }
 
     LaunchedEffect(url) { player.volume = 1f; start(startMs) }
+    MatchFrameRate(player, url, film = true)
     DisposableEffect(player) {
         val l = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -698,7 +699,7 @@ fun FilmPlayerScreen(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(focus)
             .onPreviewKeyEvent {
                 if (it.key == Key.Menu) { // Android would open its own empty menu on the key-up
-                    if (it.type == KeyEventType.KeyDown && panel == FilmPanel.None && (audio.size > 1 || subtitles.isNotEmpty())) panel = FilmPanel.Pick
+                    if (it.type == KeyEventType.KeyDown && panel == FilmPanel.None) panel = FilmPanel.Pick
                     return@onPreviewKeyEvent true
                 }
                 false
@@ -803,9 +804,11 @@ fun FilmPlayerScreen(
                 subtitles = if (subtitles.isEmpty()) null else subtitles.firstOrNull { it.selected }?.label,
                 onAudio = { panel = FilmPanel.Audio },
                 onSubtitles = { panel = FilmPanel.Subtitles },
+                onSleep = { panel = FilmPanel.Sleep },
             )
             FilmPanel.Audio -> TrackOverlay("Audio", audio) { choose(player, C.TRACK_TYPE_AUDIO, it); panel = FilmPanel.None; wake() }
             FilmPanel.Subtitles -> TrackOverlay("Subtitles", subtitles) { choose(player, C.TRACK_TYPE_TEXT, it); panel = FilmPanel.None; wake() }
+            FilmPanel.Sleep -> SleepOverlay { panel = FilmPanel.None; wake() }
             FilmPanel.None -> {}
         }
     }
@@ -976,9 +979,9 @@ private fun CtlButton(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
     }
 }
 
-/** Audio and Subtitles, over the bottom of the film; each opens its list. */
+/** Audio, Subtitles and the sleep timer, over the bottom of the film; each opens its list. */
 @Composable
-private fun TrackPick(audio: String?, subtitles: String?, onAudio: () -> Unit, onSubtitles: () -> Unit) {
+private fun TrackPick(audio: String?, subtitles: String?, onAudio: () -> Unit, onSubtitles: () -> Unit, onSleep: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { repeat(10) { withFrameNanos { }; if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)), contentAlignment = Alignment.BottomStart) {
@@ -996,7 +999,9 @@ private fun TrackPick(audio: String?, subtitles: String?, onAudio: () -> Unit, o
                 TvRow(onSubtitles, (if (firstUsed) Modifier else Modifier.focusRequester(first)).fillMaxWidth()) { f ->
                     Text("Subtitles · $subtitles", fontSize = 16.sp, color = onFocus(f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                firstUsed = true
             }
+            TvRow(onSleep, (if (firstUsed) Modifier else Modifier.focusRequester(first)).fillMaxWidth()) { f -> Text(sleepText(), fontSize = 16.sp, color = onFocus(f), maxLines = 1) }
         }
     }
 }

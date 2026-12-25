@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
@@ -68,10 +69,10 @@ import app.tvtender.tv.data.NowNext
 import kotlinx.coroutines.delay
 
 /** What's shown over the video. */
-enum class Overlay { None, Channels, Options, Audio, Subtitles }
+enum class Overlay { None, Channels, Options, Audio, Subtitles, Sleep }
 
 /** Overlays whose items take focus (the rest are keys on the video box). */
-private val Overlay.hasItems get() = this == Overlay.Options || this == Overlay.Audio || this == Overlay.Subtitles
+private val Overlay.hasItems get() = this == Overlay.Options || this == Overlay.Audio || this == Overlay.Subtitles || this == Overlay.Sleep
 
 private const val PAGE = 8
 
@@ -81,7 +82,7 @@ private const val PAGE = 8
  * - Left: channel list over the video (the stream carries on until OK picks another)
  * - Right: back to the channel watched before
  * - OK/Info: channel name and what's on
- * - Back: TV guide · Menu: options (with audio and subtitle choices when the channel has them)
+ * - Back: TV guide · Menu, or OK held (many remotes have no Menu): options (with audio and subtitle choices when the channel has them)
  * A channel that fails or freezes is tried again for as long as it's on screen (see [keepPlaying]).
  */
 @OptIn(UnstableApi::class)
@@ -123,6 +124,7 @@ fun PlayerScreen(
     // Starts the channel and keeps it going: retries, frozen streams, lost internet, the Home button.
     val playback = keepPlaying(player, streamUrl(channel))
     val error = troubleText(playback, channel.name)
+    MatchFrameRate(player, channel.id, film = false)
     // The person who runs TV Tender hears about channels that won't play.
     if (reports != null) {
         val current by androidx.compose.runtime.rememberUpdatedState(channel.id to playback)
@@ -183,7 +185,7 @@ fun PlayerScreen(
                 // Back closes an overlay (seen here first, whatever has focus inside it).
                 if (it.key == Key.Back && overlay != Overlay.None) {
                     // From the audio or subtitle list, Back goes back to the options.
-                    if (it.type == KeyEventType.KeyUp) overlay = if (overlay == Overlay.Audio || overlay == Overlay.Subtitles) Overlay.Options else Overlay.None
+                    if (it.type == KeyEventType.KeyUp) overlay = if (overlay.hasItems && overlay != Overlay.Options) Overlay.Options else Overlay.None
                     return@onPreviewKeyEvent true
                 }
                 // Menu opens and closes the options. Its key-up is taken too: Android would otherwise open
@@ -197,7 +199,7 @@ fun PlayerScreen(
             .onKeyEvent {
                 if (it.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (overlay) {
-                    Overlay.Options, Overlay.Audio, Overlay.Subtitles -> false // their items have focus
+                    Overlay.Options, Overlay.Audio, Overlay.Subtitles, Overlay.Sleep -> false // their items have focus
                     Overlay.Channels -> when (it.key) {
                         Key.DirectionUp -> { pick = (pick - 1).mod(channels.size); true }
                         Key.DirectionDown -> { pick = (pick + 1).mod(channels.size); true }
@@ -212,7 +214,7 @@ fun PlayerScreen(
                         Key.DirectionDown, Key.ChannelDown -> { goTo(index + 1); true }
                         Key.DirectionLeft -> { pick = index; overlay = Overlay.Channels; true }
                         Key.DirectionRight -> { if (previous in channels.indices) goTo(previous); true }
-                        Key.DirectionCenter, Key.Enter, Key.Info -> { banner++; true }
+                        Key.DirectionCenter, Key.Enter, Key.Info -> { if (it.isHeldOk()) overlay = Overlay.Options else banner++; true }
                         // Many boxes keep the Guide button for Android TV's own app; Back opens the guide too.
                         Key.Guide -> { onGuide(channel); true }
                         else -> false
@@ -242,9 +244,11 @@ fun PlayerScreen(
                 subtitles = subtitles.firstOrNull { it.selected }?.label,
                 onAudio = { overlay = Overlay.Audio },
                 onSubtitles = { overlay = Overlay.Subtitles },
+                onSleep = { overlay = Overlay.Sleep },
             )
             Overlay.Audio -> TrackOverlay("Audio", audio) { choose(player, androidx.media3.common.C.TRACK_TYPE_AUDIO, it); overlay = Overlay.None }
             Overlay.Subtitles -> TrackOverlay("Subtitles", subtitles) { choose(player, androidx.media3.common.C.TRACK_TYPE_TEXT, it); overlay = Overlay.None }
+            Overlay.Sleep -> SleepOverlay { overlay = Overlay.None }
             Overlay.None -> {}
         }
         NumberBox(numbers, Modifier.align(Alignment.TopEnd).padding(top = 32.dp, end = 40.dp))
@@ -378,6 +382,7 @@ private fun OptionsOverlay(
     subtitles: String? = null,
     onAudio: () -> Unit = {},
     onSubtitles: () -> Unit = {},
+    onSleep: () -> Unit = {},
 ) {
     val first = remember { FocusRequester() }
     // The first item may not be placed yet on the first frame: try for a moment.
@@ -409,9 +414,25 @@ private fun OptionsOverlay(
             Option("Channel groups", Icons.Filled.List, onClick = onChannels)
             if (audio != null) Option(if (audio.isEmpty()) "Audio" else "Audio · $audio", Icons.Filled.Audiotrack, onClick = onAudio)
             if (subtitles != null) Option("Subtitles · $subtitles", Icons.Filled.Subtitles, onClick = onSubtitles)
+            Option(sleepText(), Icons.Filled.Bedtime, onClick = onSleep)
             Option("Settings", Icons.Filled.Settings, onClick = onSettings)
         }
     }
+}
+
+/** "Sleep timer · 23 min left". */
+@Composable
+internal fun sleepText(): String {
+    app.tvtender.tv.data.Rest.tick // read, so the minutes count down on screen
+    return "Sleep timer · " + app.tvtender.tv.data.Rest.sleepLabel(android.os.SystemClock.elapsedRealtime())
+}
+
+/** Sets or stops the sleep timer. */
+@Composable
+internal fun SleepOverlay(onDone: () -> Unit) {
+    val rest = app.tvtender.tv.data.Rest
+    val choices = rest.SLEEP_CHOICES.map { TrackChoice(rest.lengthLabel(it), null, it, it == 0 && rest.sleepAt == null) }
+    TrackOverlay("Sleep timer", choices) { rest.sleepIn(it.index, android.os.SystemClock.elapsedRealtime()); onDone() }
 }
 
 /** A list of audio or subtitle tracks over the video, the one playing ticked and selected first. */

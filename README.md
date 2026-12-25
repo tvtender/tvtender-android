@@ -28,12 +28,14 @@ Website: **[tvtender.app/players](https://tvtender.app/players/)** · Questions 
 - **Guide first.** Opens on the channel you watched last, with a TV guide for each group, a preview with
   sound, favorites and search.
 - **Remote-friendly.** Up/Down change channel, number keys jump straight to one, Left opens the channel
-  list, Right goes back to the previous channel, OK shows what's on.
+  list, Right goes back to the previous channel, OK shows what's on, and holding OK opens the options.
 - **Keeps playing.** Reconnects by itself after a dropped stream or lost internet.
 - **Movies & series** from the provider when the server has them turned on, with Continue watching
   (also on the Google TV home screen).
 - **Sports**: your teams' games, live scores and the channels showing them.
 - **Says when a channel won't play**, so the person who runs TV Tender knows before you call.
+- **Your way of watching** (all optional, in Settings → Watching): your own audio and subtitle language,
+  a sleep timer, "Still watching?" after a few hours, and matching the TV to the video's frame rate.
 - **Opens when the TV turns on** (optional, in Settings).
 - **Updates itself.** Settings offers new versions from this repo's releases; the TV asks to confirm.
 
