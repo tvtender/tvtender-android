@@ -60,6 +60,12 @@ android {
     }
 
     buildTypes {
+        // Its own app ID, so a test build sits beside the official app (with its own data) instead of clashing with
+        // its signing key. No update check: releases are signed for the official app and can't install over this one.
+        debug {
+            applicationIdSuffix = ".debug"
+            if (findProperty("updateUrl") == null) buildConfigField("String", "UPDATE_URL", "\"\"")
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
