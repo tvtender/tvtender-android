@@ -30,7 +30,7 @@ concurrency:
 env:
   # SHA-256 of the release signing certificate (CN=TV Tender). Public, not a secret: the .apk must be signed
   # with exactly this, or nothing is published.
-  CERT_SHA256: 43ea0ed4be2299c18b7804564cb82bb2cf32d7671081ae27aebc3e05ec27f9c6
+  CERT_SHA256: 28bda5cb55f32c5bb50d1c62feb92493d53231f630cc95b4014f2ba26477bc58
 
 jobs:
   release:
