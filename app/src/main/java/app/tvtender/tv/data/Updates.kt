@@ -37,6 +37,7 @@ object Updates {
 
     /** A newer version than this app, or null (none, no release yet, or no answer: a private repo answers 404). */
     suspend fun check(): Available? = withContext(Dispatchers.IO) {
+        if (BuildConfig.UPDATE_URL.isEmpty()) return@withContext null // Debug builds: see app/build.gradle.kts.
         try {
             val req = Request.Builder().url(BuildConfig.UPDATE_URL).header("Accept", "application/vnd.github+json").build()
             http.newCall(req).execute().use { res ->
